@@ -1,0 +1,64 @@
+name: Build GLADVOX Windows (x64)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout GLADVOX Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Steinberg ASIO SDK (Official Open-Source GPLv3)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path external | Out-Null
+          git clone --depth 1 https://github.com/audiosdk/asio.git external/asiosdk
+          if (Test-Path "external/asiosdk/common/iasiodrv.h") {
+            Write-Host "Steinberg ASIO SDK ready at external/asiosdk/common/iasiodrv.h"
+          } else {
+            Write-Host "::warning::iasiodrv.h not found directly under external/asiosdk/common — checking layout:"
+            Get-ChildItem -Recurse external/asiosdk -Filter "iasiodrv.h" | ForEach-Object { Write-Host $_.FullName }
+          }
+
+      - name: Configure CMake (Visual Studio 17 2022 x64)
+        shell: pwsh
+        run: |
+          $asioRoot = (Resolve-Path "external/asiosdk").Path
+          $header = Get-ChildItem -Recurse external/asiosdk -Filter "iasiodrv.h" | Select-Object -First 1
+          if ($null -ne $header) {
+            $asioRoot = (Split-Path (Split-Path $header.FullName -Parent) -Parent)
+          }
+          Write-Host "Using ASIOSDK_DIR=$asioRoot"
+          cmake -B build -G "Visual Studio 17 2022" -A x64 `
+            -DGLADVOX_ENABLE_ASIO=ON `
+            -DASIOSDK_DIR="$asioRoot"
+
+      - name: Build GLADVOX (Release x64)
+        run: cmake --build build --config Release --parallel
+
+      - name: Collect Executable Artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $exe = Get-ChildItem -Recurse build -Filter "GLADVOX.exe" | Where-Object { $_.FullName -match "Release" } | Select-Object -First 1
+          if ($null -eq $exe) {
+            throw "GLADVOX.exe not found in build output!"
+          }
+          Copy-Item $exe.FullName -Destination "dist/GLADVOX.exe"
+          Copy-Item "README.md" -Destination "dist/README.md"
+          Get-Item "dist/GLADVOX.exe" | Format-List Name, Length, LastWriteTime
+
+      - name: Upload GLADVOX.exe Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GLADVOX-v0.2.0-Windows-x64
+          path: dist/
+          retention-days: 30

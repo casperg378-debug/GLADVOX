@@ -1,0 +1,10 @@
+build/
+external/
+cmake-build-*/
+.vs/
+*.user
+*.suo
+*.log
+*.exe
+*.wav
+*.gladcue
