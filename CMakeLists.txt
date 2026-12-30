@@ -39,19 +39,19 @@ juce_add_gui_app(GLADVOX
 )
 
 target_sources(GLADVOX PRIVATE
-    Source/Main.cpp
-    Source/MainComponent.cpp
-    Source/MainComponent.h
-    Source/BuiltInNoiseGate.h
-    Source/ChoirLooper.h
-    Source/CueManager.h
-    Source/ChainModel.h
-    Source/PluginHostManager.h
-    Source/AudioHostEngine.h
+    Main.cpp
+    MainComponent.cpp
+    MainComponent.h
+    BuiltInNoiseGate.h
+    ChoirLooper.h
+    CueManager.h
+    ChainModel.h
+    PluginHostManager.h
+    AudioHostEngine.h
 )
 
 target_include_directories(GLADVOX PRIVATE
-    Source
+    ${CMAKE_CURRENT_SOURCE_DIR}
     ${GLADVOX_ASIO_INCLUDE}
 )
 
