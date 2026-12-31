@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(GLADVOX VERSION 0.2.0 LANGUAGES C CXX)
+project(GLADVOX VERSION 0.2.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,11 +31,16 @@ if(WIN32 AND GLADVOX_ENABLE_ASIO)
     endif()
 endif()
 
+juce_add_binary_data(GladvoxAssets SOURCES
+    assets/gladmix_logo.png
+    assets/gladvox_opening_futuristic.wav
+)
+
 juce_add_gui_app(GLADVOX
     PRODUCT_NAME "GLADVOX"
     COMPANY_NAME "GLAD Audio"
     BUNDLE_ID "com.gladaudio.gladvox"
-    VERSION "0.2.0"
+    VERSION "0.2.1"
 )
 
 target_sources(GLADVOX PRIVATE
@@ -46,7 +51,11 @@ target_sources(GLADVOX PRIVATE
     ChoirLooper.h
     CueManager.h
     ChainModel.h
+    SoundpadEngine.h
+    MidiLearnMap.h
+    GladvoxLookAndFeel.h
     PluginHostManager.h
+    VstBrowserPopup.h
     AudioHostEngine.h
 )
 
@@ -54,6 +63,10 @@ target_include_directories(GLADVOX PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${GLADVOX_ASIO_INCLUDE}
 )
+
+if(MSVC)
+    target_compile_options(GLADVOX PRIVATE /utf-8)
+endif()
 
 target_compile_definitions(GLADVOX PRIVATE
     JUCE_WEB_BROWSER=0
@@ -69,6 +82,7 @@ target_compile_definitions(GLADVOX PRIVATE
 )
 
 target_link_libraries(GLADVOX PRIVATE
+    GladvoxAssets
     juce::juce_audio_basics
     juce::juce_audio_devices
     juce::juce_audio_formats

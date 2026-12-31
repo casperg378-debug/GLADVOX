@@ -1,112 +1,133 @@
 #pragma once
 
 #include <juce_audio_utils/juce_audio_utils.h>
-#include <juce_gui_extra/juce_gui_extra.h>
+#include <juce_gui_basics/juce_gui_basics.h>
 #include <array>
 #include <memory>
-#include <vector>
 
 #include "AudioHostEngine.h"
+#include "GladvoxLookAndFeel.h"
+#include "VstBrowserPopup.h"
 
 namespace gladvox
 {
-enum class ActiveTab
-{
-    VocalChain,
-    BackingBgm,
-    MasterBus
-};
-
-class SettingsPopupComponent : public juce::Component
-{
-public:
-    explicit SettingsPopupComponent(AudioHostEngine& engine);
-    void resized() override;
-    void paint(juce::Graphics& g) override;
-
-private:
-    AudioHostEngine& host;
-    juce::AudioDeviceSelectorComponent selector;
-    juce::TextButton scanVst3Button { "SCAN VST3 FOLDER" };
-    juce::Label statusLabel;
-};
-
 class MainComponent : public juce::Component,
-                      public juce::Timer,
-                      public juce::KeyListener
+                      private juce::Timer
 {
 public:
+    enum class Tab
+    {
+        LiveDeck,
+        VocalChain,
+        Bgm,
+        Master,
+        Soundpad
+    };
+
     MainComponent();
     ~MainComponent() override;
 
     void paint(juce::Graphics& g) override;
     void resized() override;
-    void timerCallback() override;
-    bool keyPressed(const juce::KeyPress& key, juce::Component* originatingComponent) override;
+    bool keyPressed(const juce::KeyPress& key) override;
+
+    AudioHostEngine& getEngine() noexcept { return engine; }
 
 private:
-    void setupHeaderAndTabs();
-    void setupGateControls();
-    void setupLooperAndCueControls();
-    void switchTab(ActiveTab tab);
-    void showAudioSettingsPopup();
-    void showSlotMenu(SlotBus bus, int index, juce::Component* anchor);
-    void openPluginEditor(SlotBus bus, int index);
-    void toggleStageFullscreen();
-    void updateSlotButtons();
+    struct SlotCard
+    {
+        SlotBus bus = SlotBus::Vocal;
+        int index = 0;
+        juce::TextButton bypassBtn;
+        juce::TextButton openBtn;     // Click to open VST3 editor (or browse if empty)
+        juce::TextButton browseBtn;   // "..." button -> opens VstBrowserPopup
+        juce::Slider mixSlider;
+        juce::Label titleLbl;
+        juce::Label badgeLbl;
+    };
 
+    struct GateControls
+    {
+        juce::Slider thr, atk, hld, rel, rng;
+        juce::Label thrLbl, atkLbl, hldLbl, relLbl, rngLbl;
+        juce::Label stateLbl;
+    };
+
+    struct LooperStrip
+    {
+        juce::TextButton ovdBtn;
+        juce::TextButton clrBtn;
+        juce::TextButton triggerBtn;
+    };
+
+    struct PadCard
+    {
+        juce::TextButton triggerBtn;
+        juce::TextButton loadBtn;
+        juce::TextButton loopBtn;
+        juce::Label fileLbl;
+    };
+
+    void timerCallback() override;
+    void setupSlotCard(SlotCard& card, SlotBus bus, int index, const ChainSlotInfo& info);
+    void updateSlotCardUi(SlotCard& card, const ChainSlotInfo& info);
+    void openVstBrowser(SlotBus bus, int index, juce::Component& targetBtn);
+    void showAudioSettingsPopover();
+    void switchTab(Tab tab);
+    void refreshVisibility();
+    void paintLiveDeck(juce::Graphics& g, juce::Rectangle<int> area);
+    void paintChainHeader(juce::Graphics& g, juce::Rectangle<int> area, const juce::String& title, const juce::String& sub);
+    void paintMeter(juce::Graphics& g, juce::Rectangle<float> bounds, float peak, const juce::String& label, const juce::String& dbText);
+
+    GladvoxLookAndFeel laf;
     AudioHostEngine engine;
-    ActiveTab activeTab = ActiveTab::VocalChain;
+    Tab currentTab = Tab::LiveDeck;
 
-    // Header
+    // Top bar
     juce::ToggleButton autoFxToggle { "AUTO-FX" };
-    juce::TextButton mcModeButton   { "MC MODE [F12]" };
-    juce::TextButton guestButton    { "GUEST [F10]" };
-    juce::TextButton recMixButton   { "REC MIX" };
-    juce::TextButton stageButton    { "STAGE [F11]" };
-    juce::TextButton settingsButton { "WASAPI / ASIO" };
-    juce::Slider masterKnob;
+    juce::TextButton midiLearnBtn   { "MIDI LEARN" };
+    juce::TextButton mcModeBtn      { "MC MODE [F12]" };
+    juce::TextButton guestBtn       { "GUEST [F10]" };
+    juce::TextButton recMixBtn      { "REC MIX" };
+    juce::TextButton audioBtn       { "AUDIO" };
+    juce::TextButton stageBtn       { "STAGE [F11]" };
 
-    // Persistent tab bar + VOX / BGM quick-balance sliders
-    juce::TextButton tabVocalButton  { "VOCAL CHAIN [8]" };
-    juce::TextButton tabBgmButton    { "BACKING / BGM [2]" };
-    juce::TextButton tabMasterButton { "MASTER BUS [2]" };
-    juce::TextButton voxMuteButton   { "M" };
-    juce::TextButton bgmMuteButton   { "M" };
-    juce::Slider voxQuickSlider;
-    juce::Slider bgmQuickSlider;
+    // Navigation tabs
+    std::array<juce::TextButton, 5> tabBtns;
 
-    // Vocal chain slot controls (8)
-    std::array<juce::TextButton, ChainConfig::kVocalSlots> vocalBypassButtons;
-    std::array<juce::TextButton, ChainConfig::kVocalSlots> vocalMenuButtons;
+    // Live Deck controls
+    juce::Slider deckVoxSlider, deckBgmSlider, deckPadSlider, deckMasterSlider;
+    juce::TextButton deckVoxMute { "M" }, deckBgmMute { "M" };
+    juce::ToggleButton autoTrimToggle { "AUTO-TRIM" }, autoArmToggle { "AUTO-ARM" };
+    juce::TextButton allSyncBtn { "ALL SYNC [F4]" };
+    std::array<LooperStrip, ChoirLooper::kNumLayers> looperStrips;
+    std::array<juce::TextButton, 4> quickPadBtns;
 
-    // Built-in Noise Gate controls (inside slot 01 GATE)
-    juce::Slider gateThrSlider, gateAtkSlider, gateHldSlider, gateRelSlider, gateRngSlider;
+    // Cue controls (Live Deck right column)
+    juce::TextButton cuePlayBtn { "PLAY [SPACE]" };
+    juce::TextButton cueDryBtn  { "DRY / MC [1]" };
+    juce::TextButton cueResetBtn{ "RESET" };
+    juce::Label cueTimerLbl, cueNextLbl, midiStatusLbl;
 
-    // BGM & Master insert buttons (6 each)
-    std::array<juce::TextButton, ChainConfig::kBgmSlots> bgmSlotButtons;
-    std::array<juce::TextButton, ChainConfig::kMasterSlots> masterSlotButtons;
-    juce::ToggleButton autoGateStreamToggle { "AUTO-GATE STREAM (-38 dB / 1.5s)" };
+    // Chain cards
+    std::array<SlotCard, ChainConfig::kVocalSlots>  vocalCards;
+    std::array<SlotCard, ChainConfig::kBgmSlots>    bgmCards;
+    std::array<SlotCard, ChainConfig::kMasterSlots> masterCards;
+    GateControls gateUi;
 
-    // Choir Looper controls
-    std::array<juce::TextButton, ChoirLooper::kNumLayers> looperTrigButtons;
-    std::array<juce::TextButton, ChoirLooper::kNumLayers> looperOvdButtons;
-    std::array<juce::TextButton, ChoirLooper::kNumLayers> looperClrButtons;
-    juce::TextButton looperSyncButton { "ALL SYNC [F4]" };
-    juce::ToggleButton autoArmToggle  { "AUTO-ARM" };
-    juce::ToggleButton autoTrimToggle { "AUTO-TRIM" };
+    // Soundpad tab controls
+    std::array<PadCard, SoundpadEngine::kNumPads> padCards;
+    juce::Slider padMasterVolSlider;
+    juce::Label padMasterVolLbl;
+    juce::ToggleButton autoDuckToggle { "AUTO-DUCK BGM" };
+    juce::TextButton stopAllPadsBtn { "STOP ALL [ESC]" };
+    std::unique_ptr<juce::FileChooser> fileChooser;
 
-    // Auto-Cue OLED controls
-    juce::TextButton cuePlayButton  { "PLAY [SPACE]" };
-    juce::TextButton cueDryButton   { "DRY / MC [1]" };
-    juce::TextButton cueResetButton { "RESET" };
-
-    // Active VST3 editor windows
-    std::vector<std::unique_ptr<PluginEditorWindow>> editorWindows;
-
-    // Live UI telemetry
-    double lastCueTickSec = 0.0;
-    bool stageFullscreen = false;
+    // Transient UI state
+    bool stageMode = false;
+    bool midiLearnArmed = false;
+    juce::String toastText;
+    int toastCountdown = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MainComponent)
 };

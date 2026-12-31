@@ -2,755 +2,1046 @@
 
 namespace gladvox
 {
-namespace colours
+namespace
 {
-    const juce::Colour bg       (0xFF0E1217);
-    const juce::Colour panel    (0xFF161B23);
-    const juce::Colour card     (0xFF1C222D);
-    const juce::Colour border   (0xFF2B3544);
-    const juce::Colour text     (0xFFE6EDF6);
-    const juce::Colour muted    (0xFF8C9BB0);
-    const juce::Colour cyan     (0xFF22D3EE);
-    const juce::Colour emerald  (0xFF10B981);
-    const juce::Colour amber    (0xFFF59E0B);
-    const juce::Colour red      (0xFFEF4444);
+    juce::String formatDb(float db)
+    {
+        if (db <= -59.5f) return "-inf";
+        return (db > 0.0f ? "+" : "") + juce::String(db, 1) + " dB";
+    }
+
+    const char* looperStateText(LooperState s)
+    {
+        switch (s)
+        {
+            case LooperState::Empty:    return "EMPTY";
+            case LooperState::Armed:    return "ARMED";
+            case LooperState::Recording:return "REC";
+            case LooperState::Playing:  return "PLAY";
+            case LooperState::Overdub:  return "OVD";
+            case LooperState::Muted:    return "MUTED";
+        }
+        return "";
+    }
 }
 
-//==============================================================================
-SettingsPopupComponent::SettingsPopupComponent(AudioHostEngine& engine)
-    : host(engine),
-      selector(engine.getDeviceManager(), 0, 2, 0, 2, true, false, true, false)
-{
-    addAndMakeVisible(selector);
-    addAndMakeVisible(scanVst3Button);
-    addAndMakeVisible(statusLabel);
-
-    scanVst3Button.setColour(juce::TextButton::buttonColourId, colours::cyan.darker(0.35f));
-    scanVst3Button.setColour(juce::TextButton::textColourOffId, juce::Colours::white);
-    scanVst3Button.onClick = [this] {
-        juce::String msg;
-        host.getPluginHost().scanDefaultVst3Folders(msg);
-        statusLabel.setText(msg, juce::dontSendNotification);
-    };
-
-    statusLabel.setColour(juce::Label::textColourId, colours::muted);
-    statusLabel.setText("Cached VST3 plugins: " + juce::String(host.getPluginHost().getKnownPlugins().getNumTypes()),
-                        juce::dontSendNotification);
-
-    setSize(680, 500);
-}
-
-void SettingsPopupComponent::paint(juce::Graphics& g)
-{
-    g.fillAll(colours::bg);
-}
-
-void SettingsPopupComponent::resized()
-{
-    auto area = getLocalBounds().reduced(16);
-    auto bottom = area.removeFromBottom(44);
-    scanVst3Button.setBounds(bottom.removeFromLeft(180).reduced(0, 4));
-    bottom.removeFromLeft(12);
-    statusLabel.setBounds(bottom);
-    area.removeFromBottom(10);
-    selector.setBounds(area);
-}
-
-//==============================================================================
 MainComponent::MainComponent()
 {
-    setSize(1280, 740);
+    setLookAndFeel(&laf);
     setWantsKeyboardFocus(true);
-    addKeyListener(this);
 
-    setupHeaderAndTabs();
-    setupGateControls();
-    setupLooperAndCueControls();
-
-    // Vocal chain slot controls
-    for (int i = 0; i < ChainConfig::kVocalSlots; ++i)
-    {
-        auto& byp = vocalBypassButtons[static_cast<std::size_t>(i)];
-        byp.setClickingTogglesState(true);
-        byp.setToggleState(!engine.getChainConfig().vocalSlots[static_cast<std::size_t>(i)].bypassed,
-                           juce::dontSendNotification);
-        byp.setColour(juce::TextButton::buttonColourId, colours::card);
-        byp.setColour(juce::TextButton::buttonOnColourId, i == 0 ? colours::emerald.darker(0.25f) : colours::cyan.darker(0.3f));
-        byp.setButtonText(byp.getToggleState() ? "ON" : "BYP");
-        byp.onClick = [this, i] {
-            auto& slot = engine.getChainConfig().vocalSlots[static_cast<std::size_t>(i)];
-            slot.bypassed = !vocalBypassButtons[static_cast<std::size_t>(i)].getToggleState();
-            vocalBypassButtons[static_cast<std::size_t>(i)].setButtonText(slot.bypassed ? "BYP" : "ON");
-        };
-        addAndMakeVisible(byp);
-
-        auto& menu = vocalMenuButtons[static_cast<std::size_t>(i)];
-        menu.setButtonText(i == 0 ? "BUILT-IN / VST3" : "VST3");
-        menu.setColour(juce::TextButton::buttonColourId, colours::panel);
-        menu.setColour(juce::TextButton::textColourOffId, colours::text);
-        menu.onClick = [this, i] { showSlotMenu(SlotBus::Vocal, i, &vocalMenuButtons[static_cast<std::size_t>(i)]); };
-        addAndMakeVisible(menu);
-    }
-
-    // BGM & Master insert buttons
-    for (int i = 0; i < ChainConfig::kBgmSlots; ++i)
-    {
-        auto& b = bgmSlotButtons[static_cast<std::size_t>(i)];
-        b.setColour(juce::TextButton::buttonColourId, colours::card);
-        b.onClick = [this, i] { showSlotMenu(SlotBus::Bgm, i, &bgmSlotButtons[static_cast<std::size_t>(i)]); };
-        addChildComponent(b);
-    }
-
-    for (int i = 0; i < ChainConfig::kMasterSlots; ++i)
-    {
-        auto& b = masterSlotButtons[static_cast<std::size_t>(i)];
-        b.setColour(juce::TextButton::buttonColourId, colours::card);
-        b.onClick = [this, i] { showSlotMenu(SlotBus::Master, i, &masterSlotButtons[static_cast<std::size_t>(i)]); };
-        addChildComponent(b);
-    }
-
-    autoGateStreamToggle.setToggleState(true, juce::dontSendNotification);
-    autoGateStreamToggle.setColour(juce::ToggleButton::textColourId, colours::emerald);
-    autoGateStreamToggle.onClick = [this] { engine.setAutoGateStream(autoGateStreamToggle.getToggleState()); };
-    addChildComponent(autoGateStreamToggle);
-
-    updateSlotButtons();
-    switchTab(ActiveTab::VocalChain);
-
-    lastCueTickSec = juce::Time::getMillisecondCounterHiRes() * 0.001;
-    startTimerHz(20);
-}
-
-MainComponent::~MainComponent()
-{
-    stopTimer();
-    removeKeyListener(this);
-}
-
-void MainComponent::setupHeaderAndTabs()
-{
+    // Top header controls
     autoFxToggle.setToggleState(true, juce::dontSendNotification);
-    autoFxToggle.setColour(juce::ToggleButton::textColourId, colours::emerald);
-    autoFxToggle.onClick = [this] { engine.setAutoFxEnabled(autoFxToggle.getToggleState()); };
     addAndMakeVisible(autoFxToggle);
 
-    mcModeButton.setClickingTogglesState(true);
-    mcModeButton.setColour(juce::TextButton::buttonColourId, colours::card);
-    mcModeButton.setColour(juce::TextButton::buttonOnColourId, colours::red.darker(0.2f));
-    mcModeButton.onClick = [this] { engine.setMcMode(mcModeButton.getToggleState()); };
-    addAndMakeVisible(mcModeButton);
+    midiLearnBtn.setClickingTogglesState(true);
+    midiLearnBtn.setColour(juce::TextButton::buttonColourId, theme::card);
+    midiLearnBtn.setColour(juce::TextButton::buttonOnColourId, theme::amber.withAlpha(0.28f));
+    midiLearnBtn.onClick = [this] {
+        midiLearnArmed = midiLearnBtn.getToggleState();
+        if (midiLearnArmed)
+        {
+            engine.getMidiMap().beginLearn(MidiTarget::VoxGain);
+            midiStatusLbl.setText("MIDI LEARN: Move SMC-Mixer fader/button...", juce::dontSendNotification);
+            midiStatusLbl.setColour(juce::Label::textColourId, theme::amber);
+        }
+        else
+        {
+            engine.getMidiMap().cancelLearn();
+            midiStatusLbl.setText("MIDI READY (SMC-Mixer default CCs)", juce::dontSendNotification);
+            midiStatusLbl.setColour(juce::Label::textColourId, theme::muted);
+        }
+    };
+    addAndMakeVisible(midiLearnBtn);
 
-    guestButton.setClickingTogglesState(true);
-    guestButton.setColour(juce::TextButton::buttonColourId, colours::card);
-    guestButton.setColour(juce::TextButton::buttonOnColourId, colours::amber.darker(0.25f));
-    guestButton.onClick = [this] { engine.setGuestActive(guestButton.getToggleState()); };
-    addAndMakeVisible(guestButton);
+    mcModeBtn.setClickingTogglesState(true);
+    mcModeBtn.setColour(juce::TextButton::buttonColourId, theme::card);
+    mcModeBtn.setColour(juce::TextButton::buttonOnColourId, theme::amber.withAlpha(0.30f));
+    mcModeBtn.onClick = [this] {
+        engine.setMcMode(mcModeBtn.getToggleState());
+        toastText = engine.isMcMode() ? "MC MODE ON - Dry Vocal Active" : "MC MODE OFF - Vocal Chain Active";
+        toastCountdown = 45;
+    };
+    addAndMakeVisible(mcModeBtn);
 
-    recMixButton.setColour(juce::TextButton::buttonColourId, colours::card);
-    addAndMakeVisible(recMixButton);
+    guestBtn.setClickingTogglesState(true);
+    guestBtn.setColour(juce::TextButton::buttonColourId, theme::card);
+    guestBtn.setColour(juce::TextButton::buttonOnColourId, theme::cyan.withAlpha(0.26f));
+    guestBtn.onClick = [this] {
+        engine.setGuestEnabled(guestBtn.getToggleState());
+        toastText = engine.isGuestEnabled() ? "GUEST IN 2 ON" : "GUEST IN 2 OFF";
+        toastCountdown = 40;
+    };
+    addAndMakeVisible(guestBtn);
 
-    stageButton.setColour(juce::TextButton::buttonColourId, colours::card);
-    stageButton.onClick = [this] { toggleStageFullscreen(); };
-    addAndMakeVisible(stageButton);
+    recMixBtn.setClickingTogglesState(true);
+    recMixBtn.setColour(juce::TextButton::buttonColourId, theme::card);
+    recMixBtn.setColour(juce::TextButton::buttonOnColourId, theme::red.withAlpha(0.36f));
+    recMixBtn.onClick = [this] {
+        if (recMixBtn.getToggleState())
+        {
+            if (engine.startRecording())
+            {
+                recMixBtn.setButtonText("STOP REC");
+                toastText = "REC: " + engine.getLastRecordingFile().getFileName();
+                toastCountdown = 70;
+            }
+            else
+            {
+                recMixBtn.setToggleState(false, juce::dontSendNotification);
+                toastText = "REC FAILED - Check Music folder";
+                toastCountdown = 70;
+            }
+        }
+        else
+        {
+            engine.stopRecording();
+            recMixBtn.setButtonText("REC MIX");
+            toastText = "SAVED: " + engine.getLastRecordingFile().getFileName();
+            toastCountdown = 80;
+        }
+    };
+    addAndMakeVisible(recMixBtn);
 
-    settingsButton.setColour(juce::TextButton::buttonColourId, colours::panel);
-    settingsButton.setColour(juce::TextButton::textColourOffId, colours::cyan);
-    settingsButton.onClick = [this] { showAudioSettingsPopup(); };
-    addAndMakeVisible(settingsButton);
+    audioBtn.setColour(juce::TextButton::buttonColourId, theme::card);
+    audioBtn.onClick = [this] { showAudioSettingsPopover(); };
+    addAndMakeVisible(audioBtn);
 
-    masterKnob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-    masterKnob.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 58, 16);
-    masterKnob.setRange(-36.0, 6.0, 0.1);
-    masterKnob.setValue(0.0, juce::dontSendNotification);
-    masterKnob.setTextValueSuffix(" dB");
-    masterKnob.onValueChange = [this] { engine.setMasterGainDb(static_cast<float>(masterKnob.getValue())); };
-    addAndMakeVisible(masterKnob);
+    stageBtn.setClickingTogglesState(true);
+    stageBtn.setColour(juce::TextButton::buttonColourId, theme::card);
+    stageBtn.setColour(juce::TextButton::buttonOnColourId, theme::cyan.withAlpha(0.28f));
+    stageBtn.onClick = [this] {
+        stageMode = stageBtn.getToggleState();
+        if (auto* win = findParentComponentOfClass<juce::DocumentWindow>())
+            win->setFullScreen(stageMode);
+    };
+    addAndMakeVisible(stageBtn);
 
-    // Tabs
-    tabVocalButton.onClick  = [this] { switchTab(ActiveTab::VocalChain); };
-    tabBgmButton.onClick    = [this] { switchTab(ActiveTab::BackingBgm); };
-    tabMasterButton.onClick = [this] { switchTab(ActiveTab::MasterBus); };
-    for (auto* t : { &tabVocalButton, &tabBgmButton, &tabMasterButton })
-        addAndMakeVisible(*t);
-
-    // Persistent quick-balance sliders
-    voxMuteButton.setClickingTogglesState(true);
-    voxMuteButton.setColour(juce::TextButton::buttonColourId, colours::card);
-    voxMuteButton.setColour(juce::TextButton::buttonOnColourId, colours::red);
-    voxMuteButton.onClick = [this] { engine.setVoxMuted(voxMuteButton.getToggleState()); };
-    addAndMakeVisible(voxMuteButton);
-
-    bgmMuteButton.setClickingTogglesState(true);
-    bgmMuteButton.setColour(juce::TextButton::buttonColourId, colours::card);
-    bgmMuteButton.setColour(juce::TextButton::buttonOnColourId, colours::red);
-    bgmMuteButton.onClick = [this] { engine.setBgmMuted(bgmMuteButton.getToggleState()); };
-    addAndMakeVisible(bgmMuteButton);
-
-    voxQuickSlider.setSliderStyle(juce::Slider::LinearHorizontal);
-    voxQuickSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 54, 20);
-    voxQuickSlider.setRange(-60.0, 6.0, 0.1);
-    voxQuickSlider.setValue(-2.4, juce::dontSendNotification);
-    voxQuickSlider.setTextValueSuffix(" dB");
-    voxQuickSlider.setColour(juce::Slider::trackColourId, colours::cyan);
-    voxQuickSlider.onValueChange = [this] { engine.setVoxGainDb(static_cast<float>(voxQuickSlider.getValue())); };
-    addAndMakeVisible(voxQuickSlider);
-
-    bgmQuickSlider.setSliderStyle(juce::Slider::LinearHorizontal);
-    bgmQuickSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 54, 20);
-    bgmQuickSlider.setRange(-60.0, 6.0, 0.1);
-    bgmQuickSlider.setValue(-6.0, juce::dontSendNotification);
-    bgmQuickSlider.setTextValueSuffix(" dB");
-    bgmQuickSlider.setColour(juce::Slider::trackColourId, colours::amber);
-    bgmQuickSlider.onValueChange = [this] { engine.setBgmGainDb(static_cast<float>(bgmQuickSlider.getValue())); };
-    addAndMakeVisible(bgmQuickSlider);
-}
-
-void MainComponent::setupGateControls()
-{
-    auto initGateSlider = [this](juce::Slider& s, double minV, double maxV, double val,
-                                 const juce::String& suffix, std::function<void(float)> fn)
+    // 5 navigation tabs
+    const char* tabNames[5] = { "LIVE DECK", "VOCAL CHAIN", "BGM", "MASTER", "SOUNDPAD" };
+    for (int i = 0; i < 5; ++i)
     {
-        s.setSliderStyle(juce::Slider::LinearHorizontal);
-        s.setTextBoxStyle(juce::Slider::TextBoxRight, false, 48, 16);
-        s.setRange(minV, maxV, 0.5);
-        s.setValue(val, juce::dontSendNotification);
-        s.setTextValueSuffix(suffix);
-        s.setColour(juce::Slider::trackColourId, colours::emerald);
-        s.setColour(juce::Slider::textBoxTextColourId, colours::text);
+        auto& b = tabBtns[static_cast<std::size_t>(i)];
+        b.setButtonText(tabNames[i]);
+        b.setClickingTogglesState(true);
+        b.setColour(juce::TextButton::buttonColourId, theme::surface);
+        b.setColour(juce::TextButton::buttonOnColourId, theme::cyan.withAlpha(0.22f));
+        b.onClick = [this, i] { switchTab(static_cast<Tab>(i)); };
+        addAndMakeVisible(b);
+    }
+
+    // Live Deck sliders
+    auto setupDeckSlider = [this](juce::Slider& s, double initial, juce::Colour col, std::function<void(float)> fn) {
+        s.setSliderStyle(juce::Slider::LinearVertical);
+        s.setRange(-60.0, 6.0, 0.5);
+        s.setValue(initial, juce::dontSendNotification);
+        s.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 58, 18);
+        s.setColour(juce::Slider::trackColourId, col);
+        s.setColour(juce::Slider::textBoxTextColourId, theme::text);
         s.setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-        s.onValueChange = [fn, &s] { fn(static_cast<float>(s.getValue())); };
+        s.textFromValueFunction = [](double v) { return formatDb(static_cast<float>(v)); };
+        s.onValueChange = [fn = std::move(fn), &s] { fn(static_cast<float>(s.getValue())); };
         addAndMakeVisible(s);
     };
 
-    initGateSlider(gateThrSlider, -60.0, -10.0, -42.0, "dB", [this](float v) { engine.getNoiseGate().setThresholdDb(v); });
-    initGateSlider(gateAtkSlider,   0.5,  20.0,   2.0, "ms", [this](float v) { engine.getNoiseGate().setAttackMs(v); });
-    initGateSlider(gateHldSlider,  10.0, 300.0,  80.0, "ms", [this](float v) { engine.getNoiseGate().setHoldMs(v); });
-    initGateSlider(gateRelSlider,  20.0, 500.0, 120.0, "ms", [this](float v) { engine.getNoiseGate().setReleaseMs(v); });
-    initGateSlider(gateRngSlider, -80.0,  -6.0, -40.0, "dB", [this](float v) { engine.getNoiseGate().setRangeDb(v); });
-}
+    setupDeckSlider(deckVoxSlider,    0.0,  theme::cyan,    [this](float d) { engine.setVoxGainDb(d); });
+    setupDeckSlider(deckBgmSlider,   -6.0,  theme::amber,   [this](float d) { engine.setBgmGainDb(d); });
+    setupDeckSlider(deckPadSlider,    0.0,  theme::emerald, [this](float d) { engine.setPadGainDb(d); });
+    setupDeckSlider(deckMasterSlider, 0.0,  theme::text,    [this](float d) { engine.setMasterGainDb(d); });
 
-void MainComponent::setupLooperAndCueControls()
-{
-    const juce::String names[3] = { "F1 - LOW [L]", "F2 - HARM [C]", "F3 - HIGH [R]" };
-    for (int i = 0; i < ChoirLooper::kNumLayers; ++i)
-    {
-        auto& trig = looperTrigButtons[static_cast<std::size_t>(i)];
-        trig.setButtonText(names[i]);
-        trig.setColour(juce::TextButton::buttonColourId, colours::card);
-        trig.onClick = [this, i] { engine.getLooper().triggerLayer(i); };
-        addAndMakeVisible(trig);
+    deckVoxMute.setClickingTogglesState(true);
+    deckVoxMute.setColour(juce::TextButton::buttonColourId, theme::card);
+    deckVoxMute.setColour(juce::TextButton::buttonOnColourId, theme::red.withAlpha(0.42f));
+    deckVoxMute.onClick = [this] { engine.setVoxMuted(deckVoxMute.getToggleState()); };
+    addAndMakeVisible(deckVoxMute);
 
-        auto& ovd = looperOvdButtons[static_cast<std::size_t>(i)];
-        ovd.setButtonText("OVD");
-        ovd.setColour(juce::TextButton::buttonColourId, colours::panel);
-        ovd.onClick = [this, i] { engine.getLooper().toggleOverdub(i); };
-        addAndMakeVisible(ovd);
+    deckBgmMute.setClickingTogglesState(true);
+    deckBgmMute.setColour(juce::TextButton::buttonColourId, theme::card);
+    deckBgmMute.setColour(juce::TextButton::buttonOnColourId, theme::red.withAlpha(0.42f));
+    deckBgmMute.onClick = [this] { engine.setBgmMuted(deckBgmMute.getToggleState()); };
+    addAndMakeVisible(deckBgmMute);
 
-        auto& clr = looperClrButtons[static_cast<std::size_t>(i)];
-        clr.setButtonText("CLR");
-        clr.setColour(juce::TextButton::buttonColourId, colours::panel);
-        clr.onClick = [this, i] { engine.getLooper().clearLayer(i); };
-        addAndMakeVisible(clr);
-    }
-
-    looperSyncButton.setColour(juce::TextButton::buttonColourId, colours::cyan.darker(0.35f));
-    looperSyncButton.onClick = [this] { engine.getLooper().toggleAllSync(); };
-    addAndMakeVisible(looperSyncButton);
+    // Choir Looper controls
+    autoTrimToggle.setToggleState(true, juce::dontSendNotification);
+    autoTrimToggle.onClick = [this] { engine.getLooper().setAutoTrim(autoTrimToggle.getToggleState()); };
+    addAndMakeVisible(autoTrimToggle);
 
     autoArmToggle.setToggleState(true, juce::dontSendNotification);
     autoArmToggle.onClick = [this] { engine.getLooper().setAutoArm(autoArmToggle.getToggleState()); };
     addAndMakeVisible(autoArmToggle);
 
-    autoTrimToggle.setToggleState(true, juce::dontSendNotification);
-    autoTrimToggle.onClick = [this] { engine.getLooper().setAutoTrim(autoTrimToggle.getToggleState()); };
-    addAndMakeVisible(autoTrimToggle);
+    allSyncBtn.setColour(juce::TextButton::buttonColourId, theme::cyan.withAlpha(0.24f));
+    allSyncBtn.setColour(juce::TextButton::textColourOffId, theme::cyan);
+    allSyncBtn.onClick = [this] { engine.getLooper().toggleAllSync(); };
+    addAndMakeVisible(allSyncBtn);
 
-    cuePlayButton.setColour(juce::TextButton::buttonColourId, colours::emerald.darker(0.25f));
-    cuePlayButton.onClick = [this] { engine.getCueManager().togglePlay(); };
-    addAndMakeVisible(cuePlayButton);
+    const char* looperLabels[3] = { "F1 - LOW [L]", "F2 - HARM [C]", "F3 - HIGH [R]" };
+    for (int i = 0; i < ChoirLooper::kNumLayers; ++i)
+    {
+        auto& st = looperStrips[static_cast<std::size_t>(i)];
+        st.ovdBtn.setButtonText("OVD");
+        st.ovdBtn.setColour(juce::TextButton::buttonColourId, theme::card);
+        st.ovdBtn.onClick = [this, i] { engine.getLooper().toggleOverdub(i); };
+        addAndMakeVisible(st.ovdBtn);
 
-    cueDryButton.setColour(juce::TextButton::buttonColourId, colours::card);
-    cueDryButton.onClick = [this] {
-        mcModeButton.setToggleState(!mcModeButton.getToggleState(), juce::sendNotification);
+        st.clrBtn.setButtonText("CLR");
+        st.clrBtn.setColour(juce::TextButton::buttonColourId, theme::card);
+        st.clrBtn.onClick = [this, i] { engine.getLooper().clearLayer(i); };
+        addAndMakeVisible(st.clrBtn);
+
+        st.triggerBtn.setButtonText(looperLabels[i]);
+        st.triggerBtn.setColour(juce::TextButton::buttonColourId, theme::surface);
+        st.triggerBtn.onClick = [this, i] { engine.getLooper().triggerLayer(i); };
+        addAndMakeVisible(st.triggerBtn);
+    }
+
+    for (int i = 0; i < 4; ++i)
+    {
+        auto& qb = quickPadBtns[static_cast<std::size_t>(i)];
+        const auto& pad = engine.getSoundpad().getPad(i);
+        qb.setButtonText(pad.keyHint + "  " + pad.label);
+        qb.setColour(juce::TextButton::buttonColourId, theme::card);
+        qb.onClick = [this, i] { engine.getSoundpad().triggerPad(i); };
+        addAndMakeVisible(qb);
+    }
+
+    // Cue controls
+    cueTimerLbl.setText("00:00.0", juce::dontSendNotification);
+    cueTimerLbl.setFont(juce::Font(juce::FontOptions(42.0f, juce::Font::bold)));
+    cueTimerLbl.setColour(juce::Label::textColourId, theme::cyan);
+    cueTimerLbl.setJustificationType(juce::Justification::centredLeft);
+    addAndMakeVisible(cueTimerLbl);
+
+    cueNextLbl.setText(engine.getCues().getNextCueBanner(), juce::dontSendNotification);
+    cueNextLbl.setFont(juce::Font(juce::FontOptions(13.0f, juce::Font::bold)));
+    cueNextLbl.setColour(juce::Label::textColourId, theme::amber);
+    cueNextLbl.setJustificationType(juce::Justification::centredLeft);
+    addAndMakeVisible(cueNextLbl);
+
+    cuePlayBtn.setColour(juce::TextButton::buttonColourId, theme::emerald.withAlpha(0.24f));
+    cuePlayBtn.setColour(juce::TextButton::textColourOffId, theme::emerald);
+    cuePlayBtn.onClick = [this] { engine.getCues().togglePlay(); };
+    addAndMakeVisible(cuePlayBtn);
+
+    cueDryBtn.setColour(juce::TextButton::buttonColourId, theme::card);
+    cueDryBtn.onClick = [this] {
+        mcModeBtn.setToggleState(!mcModeBtn.getToggleState(), juce::sendNotification);
     };
-    addAndMakeVisible(cueDryButton);
+    addAndMakeVisible(cueDryBtn);
 
-    cueResetButton.setColour(juce::TextButton::buttonColourId, colours::card);
-    cueResetButton.onClick = [this] { engine.getCueManager().reset(); };
-    addAndMakeVisible(cueResetButton);
+    cueResetBtn.setColour(juce::TextButton::buttonColourId, theme::card);
+    cueResetBtn.onClick = [this] { engine.getCues().reset(); };
+    addAndMakeVisible(cueResetBtn);
+
+    midiStatusLbl.setText("MIDI READY (SMC-Mixer default CCs)", juce::dontSendNotification);
+    midiStatusLbl.setFont(juce::Font(juce::FontOptions(11.5f)));
+    midiStatusLbl.setColour(juce::Label::textColourId, theme::muted);
+    addAndMakeVisible(midiStatusLbl);
+
+    // Vocal / BGM / Master slot cards
+    for (int i = 0; i < ChainConfig::kVocalSlots; ++i)
+        setupSlotCard(vocalCards[static_cast<std::size_t>(i)], SlotBus::Vocal, i, engine.getChain().vocalSlots[static_cast<std::size_t>(i)]);
+    for (int i = 0; i < ChainConfig::kBgmSlots; ++i)
+        setupSlotCard(bgmCards[static_cast<std::size_t>(i)], SlotBus::Bgm, i, engine.getChain().bgmSlots[static_cast<std::size_t>(i)]);
+    for (int i = 0; i < ChainConfig::kMasterSlots; ++i)
+        setupSlotCard(masterCards[static_cast<std::size_t>(i)], SlotBus::Master, i, engine.getChain().masterSlots[static_cast<std::size_t>(i)]);
+
+    // Built-in 01 GATE controls (widened 62px text boxes -> zero truncation!)
+    auto setupGateKnob = [this](juce::Slider& s, juce::Label& lbl, const char* name,
+                                double minV, double maxV, double defV, const char* suffix,
+                                std::function<void(float)> fn) {
+        lbl.setText(name, juce::dontSendNotification);
+        lbl.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+        lbl.setColour(juce::Label::textColourId, theme::muted);
+        addAndMakeVisible(lbl);
+
+        s.setSliderStyle(juce::Slider::LinearHorizontal);
+        s.setRange(minV, maxV, 0.5);
+        s.setValue(defV, juce::dontSendNotification);
+        s.setTextValueSuffix(suffix);
+        s.setTextBoxStyle(juce::Slider::TextBoxRight, false, 62, 18);
+        s.setColour(juce::Slider::trackColourId, theme::emerald);
+        s.setColour(juce::Slider::textBoxTextColourId, theme::text);
+        s.setColour(juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+        s.onValueChange = [fn = std::move(fn), &s] { fn(static_cast<float>(s.getValue())); };
+        addAndMakeVisible(s);
+    };
+
+    setupGateKnob(gateUi.thr, gateUi.thrLbl, "THR", -80.0, 0.0,   -42.0, " dB", [this](float v) { engine.getBuiltInGate().setThresholdDb(v); });
+    setupGateKnob(gateUi.atk, gateUi.atkLbl, "ATK",   0.1, 30.0,    2.0, " ms", [this](float v) { engine.getBuiltInGate().setAttackMs(v); });
+    setupGateKnob(gateUi.hld, gateUi.hldLbl, "HLD",   0.0, 500.0,  80.0, " ms", [this](float v) { engine.getBuiltInGate().setHoldMs(v); });
+    setupGateKnob(gateUi.rel, gateUi.relLbl, "REL",  10.0, 600.0, 120.0, " ms", [this](float v) { engine.getBuiltInGate().setReleaseMs(v); });
+    setupGateKnob(gateUi.rng, gateUi.rngLbl, "RNG", -80.0, 0.0,   -40.0, " dB", [this](float v) { engine.getBuiltInGate().setRangeDb(v); });
+
+    gateUi.stateLbl.setText("GATE CLOSED", juce::dontSendNotification);
+    gateUi.stateLbl.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+    gateUi.stateLbl.setColour(juce::Label::textColourId, theme::amber);
+    addAndMakeVisible(gateUi.stateLbl);
+
+    // Soundpad tab (8 pads Q/W/E/R/A/S/D/F)
+    for (int i = 0; i < SoundpadEngine::kNumPads; ++i)
+    {
+        auto& pc = padCards[static_cast<std::size_t>(i)];
+        const auto& pad = engine.getSoundpad().getPad(i);
+
+        pc.triggerBtn.setButtonText(pad.keyHint + "  -  " + pad.label);
+        pc.triggerBtn.setColour(juce::TextButton::buttonColourId, theme::card);
+        pc.triggerBtn.onClick = [this, i] { engine.getSoundpad().triggerPad(i); };
+        addAndMakeVisible(pc.triggerBtn);
+
+        pc.loadBtn.setButtonText("LOAD .WAV");
+        pc.loadBtn.setColour(juce::TextButton::buttonColourId, theme::surface);
+        pc.loadBtn.onClick = [this, i] {
+            fileChooser = std::make_unique<juce::FileChooser>(
+                "Select Soundpad Audio File",
+                juce::File::getSpecialLocation(juce::File::userMusicDirectory),
+                "*.wav;*.mp3;*.aiff;*.flac");
+            fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                [this, i](const juce::FileChooser& fc) {
+                    auto f = fc.getResult();
+                    if (f.existsAsFile() && engine.getSoundpad().loadFile(i, f))
+                    {
+                        const auto& p = engine.getSoundpad().getPad(i);
+                        padCards[static_cast<std::size_t>(i)].triggerBtn.setButtonText(p.keyHint + "  -  " + p.label);
+                        padCards[static_cast<std::size_t>(i)].fileLbl.setText(p.fileName, juce::dontSendNotification);
+                        if (i < 4)
+                            quickPadBtns[static_cast<std::size_t>(i)].setButtonText(p.keyHint + "  " + p.label);
+                    }
+                });
+        };
+        addAndMakeVisible(pc.loadBtn);
+
+        pc.loopBtn.setButtonText(pad.loopMode ? "LOOP" : "ONE-SHOT");
+        pc.loopBtn.setClickingTogglesState(true);
+        pc.loopBtn.setToggleState(pad.loopMode, juce::dontSendNotification);
+        pc.loopBtn.setColour(juce::TextButton::buttonColourId, theme::surface);
+        pc.loopBtn.setColour(juce::TextButton::buttonOnColourId, theme::cyan.withAlpha(0.28f));
+        pc.loopBtn.onClick = [this, i] {
+            engine.getSoundpad().toggleLoopMode(i);
+            const bool lp = engine.getSoundpad().getPad(i).loopMode;
+            padCards[static_cast<std::size_t>(i)].loopBtn.setButtonText(lp ? "LOOP" : "ONE-SHOT");
+        };
+        addAndMakeVisible(pc.loopBtn);
+
+        pc.fileLbl.setText("No file loaded", juce::dontSendNotification);
+        pc.fileLbl.setFont(juce::Font(juce::FontOptions(11.0f)));
+        pc.fileLbl.setColour(juce::Label::textColourId, theme::muted);
+        pc.fileLbl.setJustificationType(juce::Justification::centred);
+        addAndMakeVisible(pc.fileLbl);
+    }
+
+    padMasterVolLbl.setText("PAD VOL", juce::dontSendNotification);
+    padMasterVolLbl.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+    padMasterVolLbl.setColour(juce::Label::textColourId, theme::muted);
+    addAndMakeVisible(padMasterVolLbl);
+
+    padMasterVolSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+    padMasterVolSlider.setRange(-48.0, 6.0, 0.5);
+    padMasterVolSlider.setValue(0.0, juce::dontSendNotification);
+    padMasterVolSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 58, 22);
+    padMasterVolSlider.setColour(juce::Slider::trackColourId, theme::emerald);
+    padMasterVolSlider.textFromValueFunction = [](double v) { return formatDb(static_cast<float>(v)); };
+    padMasterVolSlider.onValueChange = [this] {
+        engine.setPadGainDb(static_cast<float>(padMasterVolSlider.getValue()));
+        deckPadSlider.setValue(padMasterVolSlider.getValue(), juce::dontSendNotification);
+    };
+    addAndMakeVisible(padMasterVolSlider);
+
+    autoDuckToggle.setToggleState(true, juce::dontSendNotification);
+    autoDuckToggle.onClick = [this] { engine.setAutoDuckBgm(autoDuckToggle.getToggleState()); };
+    addAndMakeVisible(autoDuckToggle);
+
+    stopAllPadsBtn.setColour(juce::TextButton::buttonColourId, theme::red.withAlpha(0.28f));
+    stopAllPadsBtn.setColour(juce::TextButton::textColourOffId, theme::text);
+    stopAllPadsBtn.onClick = [this] { engine.getSoundpad().stopAll(); };
+    addAndMakeVisible(stopAllPadsBtn);
+
+    // Wire MIDI feedback to UI
+    engine.onMidiLearned = [this](int cc, MidiTarget) {
+        midiLearnBtn.setToggleState(false, juce::dontSendNotification);
+        midiLearnArmed = false;
+        midiStatusLbl.setText("LEARNED CC #" + juce::String(cc) + " -> Saved!", juce::dontSendNotification);
+        midiStatusLbl.setColour(juce::Label::textColourId, theme::emerald);
+    };
+
+    engine.onMidiTargetEvent = [this](MidiTarget t, int) {
+        if (t == MidiTarget::VoxGain)    deckVoxSlider.setValue(engine.getVoxGainDb(), juce::dontSendNotification);
+        if (t == MidiTarget::BgmGain)    deckBgmSlider.setValue(engine.getBgmGainDb(), juce::dontSendNotification);
+        if (t == MidiTarget::PadGain)    deckPadSlider.setValue(engine.getPadGainDb(), juce::dontSendNotification);
+        if (t == MidiTarget::MasterGain) deckMasterSlider.setValue(engine.getMasterGainDb(), juce::dontSendNotification);
+        if (t == MidiTarget::VoxMute)    deckVoxMute.setToggleState(engine.isVoxMuted(), juce::dontSendNotification);
+        if (t == MidiTarget::BgmMute)    deckBgmMute.setToggleState(engine.isBgmMuted(), juce::dontSendNotification);
+        if (t == MidiTarget::McMode)     mcModeBtn.setToggleState(engine.isMcMode(), juce::dontSendNotification);
+        if (t == MidiTarget::GuestToggle)guestBtn.setToggleState(engine.isGuestEnabled(), juce::dontSendNotification);
+    };
+
+    switchTab(Tab::LiveDeck);
+    setSize(1280, 720);
+    startTimerHz(25);
 }
 
-void MainComponent::switchTab(ActiveTab tab)
+MainComponent::~MainComponent()
 {
-    activeTab = tab;
+    stopTimer();
+    setLookAndFeel(nullptr);
+}
 
-    const bool isVocal  = (tab == ActiveTab::VocalChain);
-    const bool isBgm    = (tab == ActiveTab::BackingBgm);
-    const bool isMaster = (tab == ActiveTab::MasterBus);
+void MainComponent::setupSlotCard(SlotCard& card, SlotBus bus, int index, const ChainSlotInfo& info)
+{
+    card.bus = bus;
+    card.index = index;
 
-    tabVocalButton.setColour(juce::TextButton::buttonColourId,  isVocal  ? colours::cyan.darker(0.4f)  : colours::panel);
-    tabBgmButton.setColour(juce::TextButton::buttonColourId,    isBgm    ? colours::amber.darker(0.4f) : colours::panel);
-    tabMasterButton.setColour(juce::TextButton::buttonColourId, isMaster ? colours::cyan.darker(0.4f)  : colours::panel);
+    card.titleLbl.setText(juce::String(index + 1).paddedLeft('0', 2) + "  " + juce::String(info.label), juce::dontSendNotification);
+    card.titleLbl.setFont(juce::Font(juce::FontOptions(13.0f, juce::Font::bold)));
+    card.titleLbl.setColour(juce::Label::textColourId, theme::text);
+    addAndMakeVisible(card.titleLbl);
 
-    for (auto& b : vocalBypassButtons) b.setVisible(isVocal);
-    for (auto& b : vocalMenuButtons)   b.setVisible(isVocal);
+    card.badgeLbl.setText(info.badge, juce::dontSendNotification);
+    card.badgeLbl.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+    card.badgeLbl.setColour(juce::Label::textColourId, info.isBuiltIn ? theme::emerald : theme::amber);
+    card.badgeLbl.setJustificationType(juce::Justification::centredRight);
+    addAndMakeVisible(card.badgeLbl);
 
-    const bool showBuiltInGate = isVocal && engine.getChainConfig().vocalSlots[0].isBuiltIn;
-    for (auto* s : { &gateThrSlider, &gateAtkSlider, &gateHldSlider, &gateRelSlider, &gateRngSlider })
-        s->setVisible(showBuiltInGate);
+    card.bypassBtn.setButtonText(info.bypassed ? "BYP" : "ON");
+    card.bypassBtn.setClickingTogglesState(true);
+    card.bypassBtn.setToggleState(!info.bypassed, juce::dontSendNotification);
+    card.bypassBtn.setColour(juce::TextButton::buttonColourId, theme::card);
+    card.bypassBtn.setColour(juce::TextButton::buttonOnColourId, info.isBuiltIn ? theme::emerald.withAlpha(0.32f) : theme::cyan.withAlpha(0.28f));
+    card.bypassBtn.onClick = [this, &card, bus, index] {
+        bool on = card.bypassBtn.getToggleState();
+        card.bypassBtn.setButtonText(on ? "ON" : "BYP");
+        if (bus == SlotBus::Vocal)  engine.getChain().vocalSlots[static_cast<std::size_t>(index)].bypassed = !on;
+        if (bus == SlotBus::Bgm)    engine.getChain().bgmSlots[static_cast<std::size_t>(index)].bypassed = !on;
+        if (bus == SlotBus::Master) engine.getChain().masterSlots[static_cast<std::size_t>(index)].bypassed = !on;
+    };
+    addAndMakeVisible(card.bypassBtn);
 
-    for (auto& b : looperTrigButtons) b.setVisible(isVocal);
-    for (auto& b : looperOvdButtons)  b.setVisible(isVocal);
-    for (auto& b : looperClrButtons)  b.setVisible(isVocal);
-    looperSyncButton.setVisible(isVocal);
-    autoArmToggle.setVisible(isVocal);
-    autoTrimToggle.setVisible(isVocal);
+    // Single click opens loaded VST3 editor directly (or launches browser if empty)
+    card.openBtn.setButtonText(info.pluginName);
+    card.openBtn.setColour(juce::TextButton::buttonColourId, theme::surface);
+    card.openBtn.onClick = [this, &card, bus, index] {
+        if (engine.hasPluginLoaded(bus, index))
+            engine.openPluginEditor(bus, index);
+        else
+            openVstBrowser(bus, index, card.openBtn);
+    };
+    addAndMakeVisible(card.openBtn);
 
-    cuePlayButton.setVisible(isVocal);
-    cueDryButton.setVisible(isVocal);
-    cueResetButton.setVisible(isVocal);
+    // Dedicated "..." button always opens the searchable VST3 Browser Popup
+    card.browseBtn.setButtonText("...");
+    card.browseBtn.setTooltip("Browse / replace VST3 plugin");
+    card.browseBtn.setColour(juce::TextButton::buttonColourId, theme::card);
+    card.browseBtn.onClick = [this, &card, bus, index] {
+        openVstBrowser(bus, index, card.browseBtn);
+    };
+    addAndMakeVisible(card.browseBtn);
 
-    for (auto& b : bgmSlotButtons)    b.setVisible(isBgm);
-    for (auto& b : masterSlotButtons) b.setVisible(isMaster);
-    autoGateStreamToggle.setVisible(isMaster);
+    // Parallel mix slider (visible on Vocal 06..08)
+    card.mixSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+    card.mixSlider.setRange(0.0, 1.0, 0.01);
+    card.mixSlider.setValue(info.mix, juce::dontSendNotification);
+    card.mixSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
+    card.mixSlider.setColour(juce::Slider::trackColourId, theme::cyan);
+    card.mixSlider.onValueChange = [this, &card, bus, index] {
+        if (bus == SlotBus::Vocal)
+            engine.getChain().vocalSlots[static_cast<std::size_t>(index)].mix = static_cast<float>(card.mixSlider.getValue());
+    };
+    addAndMakeVisible(card.mixSlider);
+}
 
+void MainComponent::updateSlotCardUi(SlotCard& card, const ChainSlotInfo& info)
+{
+    card.openBtn.setButtonText(info.pluginName);
+    card.badgeLbl.setText(info.isBuiltIn ? "BUILT-IN" : info.badge, juce::dontSendNotification);
+    card.badgeLbl.setColour(juce::Label::textColourId, info.isBuiltIn ? theme::emerald : theme::amber);
+}
+
+void MainComponent::openVstBrowser(SlotBus bus, int index, juce::Component& targetBtn)
+{
+    juce::String slotTitle;
+    if (bus == SlotBus::Vocal)
+        slotTitle = "VOCAL " + juce::String(index + 1).paddedLeft('0', 2) + " " + juce::String(engine.getChain().vocalSlots[static_cast<std::size_t>(index)].label);
+    else if (bus == SlotBus::Bgm)
+        slotTitle = "BGM " + juce::String(index + 1).paddedLeft('0', 2);
+    else
+        slotTitle = "MASTER " + juce::String(index + 1).paddedLeft('0', 2);
+
+    const bool allowBuiltIn = (bus == SlotBus::Vocal && index == 0);
+
+    auto popup = std::make_unique<VstBrowserPopup>(
+        engine.getPluginHost(),
+        slotTitle,
+        allowBuiltIn,
+        [this, bus, index](const juce::PluginDescription& desc) {
+            juce::String err;
+            if (engine.loadPluginIntoSlot(bus, index, desc, err))
+            {
+                if (bus == SlotBus::Vocal)  updateSlotCardUi(vocalCards[static_cast<std::size_t>(index)],  engine.getChain().vocalSlots[static_cast<std::size_t>(index)]);
+                if (bus == SlotBus::Bgm)    updateSlotCardUi(bgmCards[static_cast<std::size_t>(index)],    engine.getChain().bgmSlots[static_cast<std::size_t>(index)]);
+                if (bus == SlotBus::Master) updateSlotCardUi(masterCards[static_cast<std::size_t>(index)], engine.getChain().masterSlots[static_cast<std::size_t>(index)]);
+                toastText = "LOADED: " + desc.name + " (click slot to open UI)";
+                toastCountdown = 70;
+                refreshVisibility();
+            }
+            else
+            {
+                toastText = "LOAD ERROR: " + err;
+                toastCountdown = 80;
+            }
+        },
+        [this] {
+            engine.clearSlotToBuiltInGate();
+            updateSlotCardUi(vocalCards[0], engine.getChain().vocalSlots[0]);
+            toastText = "01 GATE -> BUILT-IN ZERO-LATENCY GATE";
+            toastCountdown = 60;
+            refreshVisibility();
+        });
+
+    juce::CallOutBox::launchAsynchronously(std::move(popup), targetBtn.getScreenBounds(), nullptr);
+}
+
+void MainComponent::showAudioSettingsPopover()
+{
+    auto panel = std::make_unique<juce::Component>();
+    panel->setSize(520, 400);
+
+    auto selector = std::make_unique<juce::AudioDeviceSelectorComponent>(
+        engine.getDeviceManager(), 0, 2, 0, 2, true, false, true, false);
+    selector->setBounds(10, 10, 500, 330);
+    auto* selPtr = selector.get();
+    panel->addAndMakeVisible(selPtr);
+
+    auto statusLbl = std::make_unique<juce::Label>();
+    statusLbl->setText(juce::String(engine.getPluginHost().getKnownPlugins().getNumTypes()) + " VST3 plugins cached",
+                       juce::dontSendNotification);
+    statusLbl->setColour(juce::Label::textColourId, theme::muted);
+    statusLbl->setBounds(16, 354, 260, 28);
+    auto* lblPtr = statusLbl.get();
+    panel->addAndMakeVisible(lblPtr);
+
+    auto scanBtn = std::make_unique<juce::TextButton>("RESCAN VST3 (SAFE)");
+    scanBtn->setColour(juce::TextButton::buttonColourId, theme::cyan.withAlpha(0.26f));
+    scanBtn->setBounds(330, 352, 174, 32);
+    auto* btnPtr = scanBtn.get();
+    scanBtn->onClick = [this, safeLbl = juce::Component::SafePointer<juce::Label>(lblPtr),
+                        safeBtn = juce::Component::SafePointer<juce::TextButton>(btnPtr)] {
+        if (safeBtn != nullptr) safeBtn->setEnabled(false);
+        engine.getPluginHost().startSafeScanAsync([safeLbl, safeBtn](const juce::String& msg, bool done) {
+            if (safeLbl != nullptr) safeLbl->setText(msg, juce::dontSendNotification);
+            if (done && safeBtn != nullptr) safeBtn->setEnabled(true);
+        });
+    };
+    panel->addAndMakeVisible(btnPtr);
+
+    // Ownership wrapper so children live inside the CallOutBox component tree
+    struct Holder : public juce::Component
+    {
+        std::unique_ptr<juce::Component> root;
+        std::unique_ptr<juce::AudioDeviceSelectorComponent> sel;
+        std::unique_ptr<juce::Label> lbl;
+        std::unique_ptr<juce::TextButton> btn;
+        Holder(std::unique_ptr<juce::Component> r,
+               std::unique_ptr<juce::AudioDeviceSelectorComponent> s,
+               std::unique_ptr<juce::Label> l,
+               std::unique_ptr<juce::TextButton> b)
+            : root(std::move(r)), sel(std::move(s)), lbl(std::move(l)), btn(std::move(b))
+        {
+            setSize(520, 400);
+            addAndMakeVisible(*sel);
+            addAndMakeVisible(*lbl);
+            addAndMakeVisible(*btn);
+        }
+    };
+
+    auto holder = std::make_unique<Holder>(std::move(panel), std::move(selector), std::move(statusLbl), std::move(scanBtn));
+    juce::CallOutBox::launchAsynchronously(std::move(holder), audioBtn.getScreenBounds(), nullptr);
+}
+
+void MainComponent::switchTab(Tab tab)
+{
+    currentTab = tab;
+    for (int i = 0; i < 5; ++i)
+        tabBtns[static_cast<std::size_t>(i)].setToggleState(i == static_cast<int>(tab), juce::dontSendNotification);
+    refreshVisibility();
     resized();
     repaint();
 }
 
-void MainComponent::updateSlotButtons()
+void MainComponent::refreshVisibility()
 {
-    const auto& cfg = engine.getChainConfig();
-    for (int i = 0; i < ChainConfig::kVocalSlots; ++i)
-    {
-        const auto& s = cfg.vocalSlots[static_cast<std::size_t>(i)];
-        vocalMenuButtons[static_cast<std::size_t>(i)].setButtonText(
-            s.isBuiltIn ? "BUILT-IN GATE" : juce::String(s.pluginName));
-    }
-    for (int i = 0; i < ChainConfig::kBgmSlots; ++i)
-    {
-        const auto& s = cfg.bgmSlots[static_cast<std::size_t>(i)];
-        bgmSlotButtons[static_cast<std::size_t>(i)].setButtonText(
-            juce::String(i + 1).paddedLeft('0', 2) + "  " + s.label + "   [" + s.pluginName + "]");
-    }
-    for (int i = 0; i < ChainConfig::kMasterSlots; ++i)
-    {
-        const auto& s = cfg.masterSlots[static_cast<std::size_t>(i)];
-        masterSlotButtons[static_cast<std::size_t>(i)].setButtonText(
-            juce::String(i + 1).paddedLeft('0', 2) + "  " + s.label + "   [" + s.pluginName + "]");
-    }
-}
+    const bool isDeck   = (currentTab == Tab::LiveDeck);
+    const bool isVocal  = (currentTab == Tab::VocalChain);
+    const bool isBgm    = (currentTab == Tab::Bgm);
+    const bool isMaster = (currentTab == Tab::Master);
+    const bool isPad    = (currentTab == Tab::Soundpad);
 
-void MainComponent::showAudioSettingsPopup()
-{
-    auto popup = std::make_unique<SettingsPopupComponent>(engine);
-    juce::CallOutBox::launchAsynchronously(std::move(popup),
-                                           settingsButton.getScreenBounds(),
-                                           nullptr);
-}
-
-void MainComponent::showSlotMenu(SlotBus bus, int index, juce::Component* anchor)
-{
-    juce::PopupMenu m;
-    if (bus == SlotBus::Vocal && index == 0)
+    deckVoxSlider.setVisible(isDeck);
+    deckBgmSlider.setVisible(isDeck);
+    deckPadSlider.setVisible(isDeck);
+    deckMasterSlider.setVisible(isDeck);
+    deckVoxMute.setVisible(isDeck);
+    deckBgmMute.setVisible(isDeck);
+    autoTrimToggle.setVisible(isDeck);
+    autoArmToggle.setVisible(isDeck);
+    allSyncBtn.setVisible(isDeck);
+    for (auto& ls : looperStrips)
     {
-        m.addItem(1, "Use Built-in Noise Gate (Zero Latency)", true, engine.getChainConfig().vocalSlots[0].isBuiltIn);
-        m.addSeparator();
+        ls.ovdBtn.setVisible(isDeck);
+        ls.clrBtn.setVisible(isDeck);
+        ls.triggerBtn.setVisible(isDeck);
     }
+    for (auto& qb : quickPadBtns)
+        qb.setVisible(isDeck);
+    cueTimerLbl.setVisible(isDeck);
+    cueNextLbl.setVisible(isDeck);
+    cuePlayBtn.setVisible(isDeck);
+    cueDryBtn.setVisible(isDeck);
+    cueResetBtn.setVisible(isDeck);
+    midiStatusLbl.setVisible(isDeck);
 
-    if (engine.getPluginInstance(bus, index) != nullptr)
-    {
-        m.addItem(2, "Open VST3 Plugin Editor");
-        m.addSeparator();
-    }
+    auto setCardsVisible = [](auto& arr, bool vis) {
+        for (auto& c : arr)
+        {
+            c.titleLbl.setVisible(vis);
+            c.badgeLbl.setVisible(vis);
+            c.bypassBtn.setVisible(vis);
+            c.openBtn.setVisible(vis);
+            c.browseBtn.setVisible(vis);
+            c.mixSlider.setVisible(vis && c.bus == SlotBus::Vocal && c.index >= 5);
+        }
+    };
+    setCardsVisible(vocalCards, isVocal);
+    setCardsVisible(bgmCards, isBgm);
+    setCardsVisible(masterCards, isMaster);
 
-    const auto types = engine.getPluginHost().getKnownPlugins().getTypes();
-    for (int i = 0; i < types.size(); ++i)
-        m.addItem(100 + i, types[i].name + " (" + types[i].manufacturerName + ")");
+    const bool showBuiltInGate = isVocal && engine.getChain().vocalSlots[0].isBuiltIn;
+    gateUi.thr.setVisible(showBuiltInGate);    gateUi.thrLbl.setVisible(showBuiltInGate);
+    gateUi.atk.setVisible(showBuiltInGate);    gateUi.atkLbl.setVisible(showBuiltInGate);
+    gateUi.hld.setVisible(showBuiltInGate);    gateUi.hldLbl.setVisible(showBuiltInGate);
+    gateUi.rel.setVisible(showBuiltInGate);    gateUi.relLbl.setVisible(showBuiltInGate);
+    gateUi.rng.setVisible(showBuiltInGate);    gateUi.rngLbl.setVisible(showBuiltInGate);
+    gateUi.stateLbl.setVisible(showBuiltInGate);
 
-    if (types.isEmpty())
-        m.addItem(3, "No VST3 cached — Click to Scan VST3 Folder...");
-    else
+    for (auto& pc : padCards)
     {
-        m.addSeparator();
-        m.addItem(3, "Rescan VST3 Plugins...");
+        pc.triggerBtn.setVisible(isPad);
+        pc.loadBtn.setVisible(isPad);
+        pc.loopBtn.setVisible(isPad);
+        pc.fileLbl.setVisible(isPad);
     }
-
-    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(anchor),
-                    [this, bus, index, types](int result)
-                    {
-                        if (result == 1 && bus == SlotBus::Vocal && index == 0)
-                        {
-                            engine.restoreBuiltInGate();
-                            updateSlotButtons();
-                            switchTab(activeTab);
-                        }
-                        else if (result == 2)
-                        {
-                            openPluginEditor(bus, index);
-                        }
-                        else if (result == 3)
-                        {
-                            juce::String msg;
-                            engine.getPluginHost().scanDefaultVst3Folders(msg);
-                        }
-                        else if (result >= 100 && (result - 100) < types.size())
-                        {
-                            juce::String err;
-                            if (engine.loadVst3IntoSlot(bus, index, types[result - 100], err))
-                            {
-                                updateSlotButtons();
-                                switchTab(activeTab);
-                            }
-                        }
-                    });
-}
-
-void MainComponent::openPluginEditor(SlotBus bus, int index)
-{
-    if (auto* p = engine.getPluginInstance(bus, index))
-    {
-        if (auto* ed = p->createEditorIfNeeded())
-            editorWindows.push_back(std::make_unique<PluginEditorWindow>(p->getName(), ed));
-    }
-}
-
-void MainComponent::toggleStageFullscreen()
-{
-    stageFullscreen = !stageFullscreen;
-    if (auto* win = findParentComponentOfClass<juce::DocumentWindow>())
-        win->setFullScreen(stageFullscreen);
-}
-
-bool MainComponent::keyPressed(const juce::KeyPress& key, juce::Component*)
-{
-    if (key == juce::KeyPress::spaceKey)
-    {
-        engine.getCueManager().togglePlay();
-        return true;
-    }
-    if (key == juce::KeyPress::F1Key) { engine.getLooper().triggerLayer(0); return true; }
-    if (key == juce::KeyPress::F2Key) { engine.getLooper().triggerLayer(1); return true; }
-    if (key == juce::KeyPress::F3Key) { engine.getLooper().triggerLayer(2); return true; }
-    if (key == juce::KeyPress::F4Key) { engine.getLooper().toggleAllSync(); return true; }
-    if (key == juce::KeyPress::F10Key)
-    {
-        guestButton.setToggleState(!guestButton.getToggleState(), juce::sendNotification);
-        return true;
-    }
-    if (key == juce::KeyPress::F11Key) { toggleStageFullscreen(); return true; }
-    if (key == juce::KeyPress::F12Key)
-    {
-        mcModeButton.setToggleState(!mcModeButton.getToggleState(), juce::sendNotification);
-        return true;
-    }
-    if (key.getTextCharacter() == '1')
-    {
-        mcModeButton.setToggleState(!mcModeButton.getToggleState(), juce::sendNotification);
-        return true;
-    }
-    return false;
+    padMasterVolSlider.setVisible(isPad);
+    padMasterVolLbl.setVisible(isPad);
+    autoDuckToggle.setVisible(isPad);
+    stopAllPadsBtn.setVisible(isPad);
 }
 
 void MainComponent::timerCallback()
 {
-    const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
-    const double dt = std::clamp(now - lastCueTickSec, 0.0, 0.5);
-    lastCueTickSec = now;
-
-    auto fired = engine.getCueManager().advance(dt);
-    for (const auto& c : fired)
+    const auto fired = engine.getCues().advance(1.0 / 25.0);
+    if (autoFxToggle.getToggleState())
     {
-        if (c.action.find("CHOIR") != std::string::npos)
-            engine.getLooper().toggleAllSync();
-        else if (c.action == "DRY")
-            mcModeButton.setToggleState(true, juce::sendNotification);
+        for (const auto& c : fired)
+        {
+            toastText = "CUE: " + juce::String(c.action);
+            toastCountdown = 55;
+        }
     }
 
-    settingsButton.setButtonText(engine.getDeviceSummary());
-    cuePlayButton.setButtonText(engine.getCueManager().isPlaying() ? "PAUSE [SPACE]" : "PLAY [SPACE]");
+    cueTimerLbl.setText(engine.getCues().getFormattedClock(), juce::dontSendNotification);
+    cueNextLbl.setText(engine.getCues().getNextCueBanner(), juce::dontSendNotification);
+
+    const bool gateOpen = engine.getBuiltInGate().isOpen();
+    gateUi.stateLbl.setText(gateOpen ? "GATE OPEN" : "GATE CLOSED", juce::dontSendNotification);
+    gateUi.stateLbl.setColour(juce::Label::textColourId, gateOpen ? theme::emerald : theme::amber);
+
+    // Highlight active Soundpad buttons
+    for (int i = 0; i < SoundpadEngine::kNumPads; ++i)
+    {
+        const bool playing = engine.getSoundpad().getPad(i).isPlaying;
+        padCards[static_cast<std::size_t>(i)].triggerBtn.setColour(
+            juce::TextButton::buttonColourId, playing ? theme::emerald.withAlpha(0.32f) : theme::card);
+        if (i < 4)
+            quickPadBtns[static_cast<std::size_t>(i)].setColour(
+                juce::TextButton::buttonColourId, playing ? theme::emerald.withAlpha(0.32f) : theme::card);
+    }
+
+    // Highlight looper layer state
+    for (int i = 0; i < ChoirLooper::kNumLayers; ++i)
+    {
+        const auto st = engine.getLooper().getLayer(i).state;
+        const char* base = i == 0 ? "F1 - LOW [L]" : (i == 1 ? "F2 - HARM [C]" : "F3 - HIGH [R]");
+        looperStrips[static_cast<std::size_t>(i)].triggerBtn.setButtonText(
+            juce::String(base) + (st == LooperState::Empty ? "" : ("  [" + juce::String(looperStateText(st)) + "]")));
+    }
+
+    if (toastCountdown > 0)
+        --toastCountdown;
+
     repaint();
+}
+
+bool MainComponent::keyPressed(const juce::KeyPress& key)
+{
+    if (key == juce::KeyPress::spaceKey)  { engine.getCues().togglePlay(); return true; }
+    if (key == juce::KeyPress::escapeKey) { engine.getSoundpad().stopAll(); return true; }
+    if (key == juce::KeyPress::F1Key)     { engine.getLooper().triggerLayer(0); return true; }
+    if (key == juce::KeyPress::F2Key)     { engine.getLooper().triggerLayer(1); return true; }
+    if (key == juce::KeyPress::F3Key)     { engine.getLooper().triggerLayer(2); return true; }
+    if (key == juce::KeyPress::F4Key)     { engine.getLooper().toggleAllSync(); return true; }
+    if (key == juce::KeyPress::F10Key)    { guestBtn.triggerClick(); return true; }
+    if (key == juce::KeyPress::F11Key)    { stageBtn.triggerClick(); return true; }
+    if (key == juce::KeyPress::F12Key)    { mcModeBtn.triggerClick(); return true; }
+
+    const juce::juce_wchar ch = juce::CharacterFunctions::toUpperCase(key.getTextCharacter());
+    const juce::juce_wchar padKeys[8] = { 'Q', 'W', 'E', 'R', 'A', 'S', 'D', 'F' };
+    for (int i = 0; i < 8; ++i)
+    {
+        if (ch == padKeys[i])
+        {
+            engine.getSoundpad().triggerPad(i);
+            return true;
+        }
+    }
+    return false;
 }
 
 void MainComponent::paint(juce::Graphics& g)
 {
-    g.fillAll(colours::bg);
+    g.fillAll(theme::bg);
 
-    const auto bounds = getLocalBounds();
-    auto header = bounds.withHeight(66);
-    g.setColour(colours::panel);
-    g.fillRect(header);
-    g.setColour(colours::border);
-    g.drawLine(0.0f, 66.0f, static_cast<float>(getWidth()), 66.0f);
+    // Top bar background
+    g.setColour(theme::surface);
+    g.fillRect(0, 0, getWidth(), 56);
+    g.setColour(theme::border);
+    g.drawLine(0.0f, 56.0f, static_cast<float>(getWidth()), 56.0f);
 
-    // Brand
-    g.setColour(colours::text);
-    g.setFont(juce::Font(juce::FontOptions(22.0f, juce::Font::bold)));
-    g.drawText("GLADVOX", 20, 12, 130, 26, juce::Justification::centredLeft);
-    g.setColour(colours::muted);
-    g.setFont(juce::Font(juce::FontOptions(12.0f)));
-    g.drawText("v0.2.0 • Vocal Stage", 20, 38, 160, 18, juce::Justification::centredLeft);
+    // Brand mark
+    g.setColour(theme::text);
+    g.setFont(juce::Font(juce::FontOptions(20.0f, juce::Font::bold)));
+    g.drawText("GLADVOX", 20, 10, 120, 24, juce::Justification::centredLeft);
 
-    // Persistent tab bar background
-    g.setColour(juce::Colour(0xFF12161D));
-    g.fillRect(0, 66, getWidth(), 46);
-    g.setColour(colours::border);
-    g.drawLine(0.0f, 112.0f, static_cast<float>(getWidth()), 112.0f);
+    g.setColour(theme::cyan);
+    g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+    g.drawText("v0.2.1  |  " + engine.getAudioStatusText(), 20, 32, 340, 16, juce::Justification::centredLeft);
 
-    // VOX / BGM quick-balance labels
-    g.setColour(colours::cyan);
-    g.setFont(juce::Font(juce::FontOptions(12.0f, juce::Font::bold)));
-    g.drawText("VOX", getWidth() - 485, 79, 36, 20, juce::Justification::centredLeft);
-    g.setColour(colours::amber);
-    g.drawText("BGM", getWidth() - 245, 79, 36, 20, juce::Justification::centredLeft);
-
-    if (activeTab == ActiveTab::VocalChain)
+    // Toast notification pill
+    if (toastCountdown > 0 && toastText.isNotEmpty())
     {
-        auto chainArea = juce::Rectangle<int>(18, 126, getWidth() - 36, 300);
-        g.setColour(colours::panel);
-        g.fillRoundedRectangle(chainArea.toFloat(), 10.0f);
-        g.setColour(colours::border);
-        g.drawRoundedRectangle(chainArea.toFloat(), 10.0f, 1.0f);
+        auto toastArea = juce::Rectangle<float>(static_cast<float>(getWidth() / 2 - 190), 64.0f, 380.0f, 26.0f);
+        g.setColour(theme::card);
+        g.fillRoundedRectangle(toastArea, 6.0f);
+        g.setColour(theme::cyan.withAlpha(0.75f));
+        g.drawRoundedRectangle(toastArea, 6.0f, 1.0f);
+        g.setColour(theme::text);
+        g.setFont(juce::Font(juce::FontOptions(11.5f, juce::Font::bold)));
+        g.drawText(toastText, toastArea.toNearestInt(), juce::Justification::centred, true);
+    }
 
-        const int slotGap = 10;
-        const int slotW = (chainArea.getWidth() - 32 - slotGap * 7) / 8;
-        const int slotY = chainArea.getY() + 28;
-        const int slotH = 228;
+    auto body = getLocalBounds().withTrimmedTop(104).reduced(16, 12);
 
+    if (currentTab == Tab::LiveDeck)
+    {
+        paintLiveDeck(g, body);
+    }
+    else if (currentTab == Tab::VocalChain)
+    {
+        paintChainHeader(g, body, "VOCAL CHAIN [8]", "01 GATE BUILT-IN (zero-latency) | 02-05 SERIES VST3 | 06-08 PARALLEL SEND VST3");
         for (int i = 0; i < ChainConfig::kVocalSlots; ++i)
         {
-            const auto& info = engine.getChainConfig().vocalSlots[static_cast<std::size_t>(i)];
-            const int x = chainArea.getX() + 16 + i * (slotW + slotGap);
-            juce::Rectangle<int> box(x, slotY, slotW, slotH);
-
-            g.setColour(colours::card);
-            g.fillRoundedRectangle(box.toFloat(), 8.0f);
-
-            const juce::Colour accent = (i == 0 && info.isBuiltIn) ? colours::emerald
-                                      : (info.isParallel ? colours::cyan : colours::border.brighter(0.3f));
-            g.setColour(info.bypassed ? colours::border : accent);
-            g.drawRoundedRectangle(box.toFloat(), 8.0f, (i == 0 || !info.bypassed) ? 1.5f : 1.0f);
-
-            g.setColour(colours::muted);
-            g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
-            g.drawText(juce::String(i + 1).paddedLeft('0', 2), x + 10, slotY + 8, 28, 16, juce::Justification::centredLeft);
-
-            if (!info.badge.empty())
-            {
-                g.setColour(info.isBuiltIn ? colours::emerald : colours::amber);
-                g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
-                g.drawText(info.badge, x + slotW - 72, slotY + 8, 62, 16, juce::Justification::centredRight);
-            }
-
-            g.setColour(colours::text);
-            g.setFont(juce::Font(juce::FontOptions(15.0f, juce::Font::bold)));
-            g.drawText(info.label, x + 10, slotY + 26, slotW - 20, 22, juce::Justification::centredLeft);
-
-            // Built-in gate live GR meter & LED
-            if (i == 0 && info.isBuiltIn)
-            {
-                const bool open = engine.getNoiseGate().isOpen();
-                const float grDb = engine.getNoiseGate().getGainReductionDb();
-                const float grNorm = juce::jlimit(0.0f, 1.0f, std::abs(grDb) / 40.0f);
-
-                g.setColour(open ? colours::emerald : colours::amber);
-                g.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
-                g.drawText(open ? "GATE OPEN" : "GATE CLOSED", x + 10, slotY + 148, 86, 14, juce::Justification::centredLeft);
-
-                juce::Rectangle<float> bar(static_cast<float>(x + 10), static_cast<float>(slotY + 166),
-                                           static_cast<float>(slotW - 20), 6.0f);
-                g.setColour(juce::Colour(0xFF0C1016));
-                g.fillRoundedRectangle(bar, 3.0f);
-                g.setColour(colours::emerald);
-                g.fillRoundedRectangle(bar.withWidth(bar.getWidth() * grNorm), 3.0f);
-            }
+            const auto& card = vocalCards[static_cast<std::size_t>(i)];
+            auto r = juce::Rectangle<int>(card.titleLbl.getX() - 10, card.titleLbl.getY() - 8,
+                                          card.bypassBtn.getWidth() + 20,
+                                          (card.openBtn.getBottom() + (i >= 5 ? 30 : 12)) - (card.titleLbl.getY() - 8)).toFloat();
+            g.setColour(theme::surface);
+            g.fillRoundedRectangle(r, 10.0f);
+            g.setColour(i == 0 && engine.getChain().vocalSlots[0].isBuiltIn ? theme::emerald.withAlpha(0.65f) : theme::borderHi);
+            g.drawRoundedRectangle(r, 10.0f, 1.0f);
         }
-
-        // Parallel send rail label
-        g.setColour(colours::cyan);
-        g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
-        g.drawText("PARALLEL SEND (DRY INTACT) — 06 HARMONY • 07 DELAY • 08 REVERB",
-                   chainArea.getX() + 16, chainArea.getBottom() - 28, chainArea.getWidth() - 32, 18,
-                   juce::Justification::centredRight);
-
-        // Bottom left: CHOIR LOOPER
-        auto looperBox = juce::Rectangle<int>(18, 442, (getWidth() - 52) / 2, getHeight() - 460);
-        g.setColour(colours::panel);
-        g.fillRoundedRectangle(looperBox.toFloat(), 10.0f);
-        g.setColour(colours::border);
-        g.drawRoundedRectangle(looperBox.toFloat(), 10.0f, 1.0f);
-        g.setColour(colours::text);
-        g.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
-        g.drawText("CHOIR LOOPER", looperBox.getX() + 16, looperBox.getY() + 12, 180, 22, juce::Justification::centredLeft);
-
-        // Bottom right: AUTO-CUE OLED
-        auto cueBox = juce::Rectangle<int>(looperBox.getRight() + 16, 442, (getWidth() - 52) / 2, getHeight() - 460);
-        g.setColour(colours::panel);
-        g.fillRoundedRectangle(cueBox.toFloat(), 10.0f);
-        g.setColour(colours::border);
-        g.drawRoundedRectangle(cueBox.toFloat(), 10.0f, 1.0f);
-
-        g.setColour(colours::text);
-        g.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
-        g.drawText("AUTO-CUE", cueBox.getX() + 16, cueBox.getY() + 12, 180, 22, juce::Justification::centredLeft);
-
-        auto oled = cueBox.reduced(16, 44).withTrimmedBottom(42);
-        g.setColour(juce::Colour(0xFF0A0D12));
-        g.fillRoundedRectangle(oled.toFloat(), 8.0f);
-        g.setColour(colours::cyan);
-        g.setFont(juce::Font(juce::FontOptions(44.0f, juce::Font::bold)));
-        g.drawText(engine.getCueManager().getFormattedClock(),
-                   oled.getX(), oled.getY() + 16, oled.getWidth(), 56, juce::Justification::centred);
-        g.setColour(colours::amber);
-        g.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
-        g.drawText(engine.getCueManager().getNextCueBanner(),
-                   oled.getX() + 12, oled.getBottom() - 40, oled.getWidth() - 24, 26, juce::Justification::centred);
     }
-    else if (activeTab == ActiveTab::BackingBgm)
+    else if (currentTab == Tab::Bgm)
     {
-        auto left = juce::Rectangle<int>(18, 126, 460, getHeight() - 196);
-        auto right = juce::Rectangle<int>(left.getRight() + 16, 126, getWidth() - left.getRight() - 34, getHeight() - 196);
-        g.setColour(colours::panel);
-        g.fillRoundedRectangle(left.toFloat(), 10.0f);
-        g.fillRoundedRectangle(right.toFloat(), 10.0f);
-        g.setColour(colours::border);
-        g.drawRoundedRectangle(left.toFloat(), 10.0f, 1.0f);
-        g.drawRoundedRectangle(right.toFloat(), 10.0f, 1.0f);
-
-        g.setColour(colours::text);
-        g.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
-        g.drawText("BGM INSERTS (VST3)", left.getX() + 16, left.getY() + 14, 240, 22, juce::Justification::centredLeft);
-        g.drawText("SPECTRUM (BGM vs VOX) & AUTO-FX DUCKING", right.getX() + 16, right.getY() + 14, 380, 22, juce::Justification::centredLeft);
-
-        g.setColour(colours::amber);
-        g.setFont(juce::Font(juce::FontOptions(12.0f)));
-        g.drawText("TRIGGER: -42 dB  •  HOLD: 0.8s  •  MC DUCK: -12 dB  •  VOCAL POCKET: 1–3 kHz",
-                   right.getX() + 16, right.getBottom() - 50, right.getWidth() - 32, 24, juce::Justification::centredLeft);
-
-        // Mini cue ticker
-        g.setColour(colours::panel);
-        g.fillRect(0, getHeight() - 50, getWidth(), 50);
-        g.setColour(colours::amber);
-        g.drawText("MINI CUE TICKER  |  " + engine.getCueManager().getFormattedClock() + "  |  "
-                   + engine.getCueManager().getNextCueBanner(),
-                   18, getHeight() - 38, getWidth() - 36, 24, juce::Justification::centredLeft);
+        paintChainHeader(g, body, "BGM / BACKING [6]", "External VST3 insert chain for backing tracks & streams");
+        for (const auto& card : bgmCards)
+        {
+            auto r = juce::Rectangle<int>(card.titleLbl.getX() - 10, card.titleLbl.getY() - 8,
+                                          card.bypassBtn.getWidth() + 20,
+                                          (card.openBtn.getBottom() + 14) - (card.titleLbl.getY() - 8)).toFloat();
+            g.setColour(theme::surface);
+            g.fillRoundedRectangle(r, 10.0f);
+            g.setColour(theme::borderHi);
+            g.drawRoundedRectangle(r, 10.0f, 1.0f);
+        }
     }
-    else
+    else if (currentTab == Tab::Master)
     {
-        auto left = juce::Rectangle<int>(18, 126, 460, getHeight() - 196);
-        auto right = juce::Rectangle<int>(left.getRight() + 16, 126, getWidth() - left.getRight() - 34, getHeight() - 196);
-        g.setColour(colours::panel);
-        g.fillRoundedRectangle(left.toFloat(), 10.0f);
-        g.fillRoundedRectangle(right.toFloat(), 10.0f);
-        g.setColour(colours::border);
-        g.drawRoundedRectangle(left.toFloat(), 10.0f, 1.0f);
-        g.drawRoundedRectangle(right.toFloat(), 10.0f, 1.0f);
-
-        g.setColour(colours::text);
-        g.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
-        g.drawText("MASTER INSERTS (VST3)", left.getX() + 16, left.getY() + 14, 240, 22, juce::Justification::centredLeft);
-        g.drawText("LOUDNESS, TRUE PEAK & STREAM ROUTING", right.getX() + 16, right.getY() + 14, 380, 22, juce::Justification::centredLeft);
-
-        const float pkDb = juce::Decibels::gainToDecibels(engine.getMasterPeakLinear(), -96.0f);
-        g.setColour(colours::cyan);
-        g.setFont(juce::Font(juce::FontOptions(28.0f, juce::Font::bold)));
-        g.drawText("MASTER PEAK: " + juce::String(pkDb, 1) + " dBFS",
-                   right.getX() + 16, right.getY() + 64, 420, 40, juce::Justification::centredLeft);
-
-        g.setColour(colours::muted);
-        g.setFont(juce::Font(juce::FontOptions(13.0f)));
-        g.drawText("Presets: LIVE STREAM -14  |  WARM VOCAL  |  STAGE PUNCH  |  BALLAD WIDE",
-                   right.getX() + 16, right.getY() + 116, right.getWidth() - 32, 24, juce::Justification::centredLeft);
-        g.drawText("Routing: MONITOR (Headphones)  •  STREAM OUT (Virtual Cable)  •  GUEST RETURN (Mix-Minus)",
-                   right.getX() + 16, right.getY() + 168, right.getWidth() - 32, 24, juce::Justification::centredLeft);
-
-        g.setColour(colours::panel);
-        g.fillRect(0, getHeight() - 50, getWidth(), 50);
-        g.setColour(colours::amber);
-        g.drawText("MINI CUE TICKER  |  " + engine.getCueManager().getFormattedClock() + "  |  "
-                   + engine.getCueManager().getNextCueBanner(),
-                   18, getHeight() - 38, getWidth() - 36, 24, juce::Justification::centredLeft);
+        paintChainHeader(g, body, "MASTER BUS [6]", "External VST3 mastering chain (glue comp, EQ, limiter)");
+        for (const auto& card : masterCards)
+        {
+            auto r = juce::Rectangle<int>(card.titleLbl.getX() - 10, card.titleLbl.getY() - 8,
+                                          card.bypassBtn.getWidth() + 20,
+                                          (card.openBtn.getBottom() + 14) - (card.titleLbl.getY() - 8)).toFloat();
+            g.setColour(theme::surface);
+            g.fillRoundedRectangle(r, 10.0f);
+            g.setColour(theme::borderHi);
+            g.drawRoundedRectangle(r, 10.0f, 1.0f);
+        }
     }
+    else if (currentTab == Tab::Soundpad)
+    {
+        paintChainHeader(g, body, "SOUNDPAD [8]", "Press Q/W/E/R/A/S/D/F to trigger, ESC to stop all");
+        for (const auto& pc : padCards)
+        {
+            auto r = juce::Rectangle<int>(pc.triggerBtn.getX() - 8, pc.triggerBtn.getY() - 8,
+                                          pc.triggerBtn.getWidth() + 16,
+                                          pc.loopBtn.getBottom() - pc.triggerBtn.getY() + 16).toFloat();
+            g.setColour(theme::surface);
+            g.fillRoundedRectangle(r, 10.0f);
+            g.setColour(theme::borderHi);
+            g.drawRoundedRectangle(r, 10.0f, 1.0f);
+        }
+    }
+}
+
+void MainComponent::paintChainHeader(juce::Graphics& g, juce::Rectangle<int> area, const juce::String& title, const juce::String& sub)
+{
+    g.setColour(theme::text);
+    g.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
+    g.drawText(title, area.getX(), area.getY(), 260, 22, juce::Justification::centredLeft);
+
+    g.setColour(theme::muted);
+    g.setFont(juce::Font(juce::FontOptions(12.0f)));
+    g.drawText(sub, area.getX() + 180, area.getY(), area.getWidth() - 180, 22, juce::Justification::centredRight);
+}
+
+void MainComponent::paintMeter(juce::Graphics& g, juce::Rectangle<float> bounds, float peak, const juce::String& label, const juce::String& dbText)
+{
+    g.setColour(theme::card);
+    g.fillRoundedRectangle(bounds, 4.0f);
+
+    const float norm = juce::jlimit(0.0f, 1.0f, peak);
+    const float fillH = bounds.getHeight() * norm;
+    auto bar = bounds.withTop(bounds.getBottom() - fillH);
+    g.setColour(norm > 0.92f ? theme::red : (norm > 0.72f ? theme::amber : theme::emerald));
+    g.fillRoundedRectangle(bar, 4.0f);
+
+    g.setColour(theme::muted);
+    g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+    g.drawText(label, static_cast<int>(bounds.getX() - 18), static_cast<int>(bounds.getY() - 22), 54, 18, juce::Justification::centred);
+
+    g.setColour(theme::text);
+    g.setFont(juce::Font(juce::FontOptions(10.0f)));
+    g.drawText(dbText, static_cast<int>(bounds.getX() - 18), static_cast<int>(bounds.getBottom() + 4), 54, 14, juce::Justification::centred);
+}
+
+void MainComponent::paintLiveDeck(juce::Graphics& g, juce::Rectangle<int> area)
+{
+    const int gap = 14;
+    const int leftW = 330;
+    const int rightW = 340;
+    const int centerW = area.getWidth() - leftW - rightW - gap * 2;
+
+    auto leftCard   = juce::Rectangle<float>(static_cast<float>(area.getX()), static_cast<float>(area.getY()), static_cast<float>(leftW), static_cast<float>(area.getHeight()));
+    auto centerCard = juce::Rectangle<float>(leftCard.getRight() + gap, leftCard.getY(), static_cast<float>(centerW), leftCard.getHeight());
+    auto rightCard  = juce::Rectangle<float>(centerCard.getRight() + gap, leftCard.getY(), static_cast<float>(rightW), leftCard.getHeight());
+
+    for (auto* c : { &leftCard, &centerCard, &rightCard })
+    {
+        g.setColour(theme::surface);
+        g.fillRoundedRectangle(*c, 12.0f);
+        g.setColour(theme::borderHi);
+        g.drawRoundedRectangle(*c, 12.0f, 1.0f);
+    }
+
+    g.setColour(theme::muted);
+    g.setFont(juce::Font(juce::FontOptions(11.5f, juce::Font::bold)));
+    g.drawText("MIXER & METERS",   leftCard.toNearestInt().reduced(16, 12).withHeight(20), juce::Justification::centredLeft);
+    g.drawText("CHOIR LOOPER & QUICK PADS", centerCard.toNearestInt().reduced(16, 12).withHeight(20), juce::Justification::centredLeft);
+    g.drawText("SONG CUE TIMELINE", rightCard.toNearestInt().reduced(16, 12).withHeight(20), juce::Justification::centredLeft);
+
+    // Live vertical peak meters beside each bus fader
+    const int meterTop = area.getY() + 68;
+    const int meterH = area.getHeight() - 165;
+    paintMeter(g, juce::Rectangle<float>(static_cast<float>(area.getX() + 56),  static_cast<float>(meterTop), 10.0f, static_cast<float>(meterH)), engine.getVoxPeak(),    "VOX",  formatDb(engine.getVoxGainDb()));
+    paintMeter(g, juce::Rectangle<float>(static_cast<float>(area.getX() + 132), static_cast<float>(meterTop), 10.0f, static_cast<float>(meterH)), engine.getBgmPeak(),    "BGM",  formatDb(engine.getBgmGainDb()));
+    paintMeter(g, juce::Rectangle<float>(static_cast<float>(area.getX() + 208), static_cast<float>(meterTop), 10.0f, static_cast<float>(meterH)), engine.getPadPeak(),    "PAD",  formatDb(engine.getPadGainDb()));
+    paintMeter(g, juce::Rectangle<float>(static_cast<float>(area.getX() + 284), static_cast<float>(meterTop), 10.0f, static_cast<float>(meterH)), engine.getMasterPeak(), "MAIN", formatDb(engine.getMasterGainDb()));
+
+    // 01 GATE quick LED badge
+    const bool open = engine.getBuiltInGate().isOpen();
+    g.setColour(open ? theme::emerald : theme::amber);
+    g.fillEllipse(leftCard.getX() + 18.0f, leftCard.getBottom() - 26.0f, 8.0f, 8.0f);
+    g.setColour(theme::text);
+    g.setFont(juce::Font(juce::FontOptions(11.5f, juce::Font::bold)));
+    g.drawText(open ? "01 GATE OPEN" : "01 GATE CLOSED", static_cast<int>(leftCard.getX() + 32), static_cast<int>(leftCard.getBottom() - 32), 180, 20, juce::Justification::centredLeft);
 }
 
 void MainComponent::resized()
 {
-    const int w = getWidth();
+    // Top bar actions (right aligned)
+    int rx = getWidth() - 16;
+    stageBtn.setBounds(rx - 96, 13, 96, 30);      rx -= 104;
+    audioBtn.setBounds(rx - 74, 13, 74, 30);      rx -= 82;
+    recMixBtn.setBounds(rx - 88, 13, 88, 30);     rx -= 96;
+    guestBtn.setBounds(rx - 100, 13, 100, 30);    rx -= 108;
+    mcModeBtn.setBounds(rx - 114, 13, 114, 30);   rx -= 122;
+    midiLearnBtn.setBounds(rx - 100, 13, 100, 30);rx -= 108;
+    autoFxToggle.setBounds(rx - 94, 13, 94, 30);
 
-    // Header controls
-    masterKnob.setBounds(w - 78, 4, 68, 58);
-    settingsButton.setBounds(w - 298, 18, 210, 30);
-    stageButton.setBounds(w - 406, 18, 98, 30);
-    recMixButton.setBounds(w - 492, 18, 78, 30);
-    guestButton.setBounds(w - 594, 18, 94, 30);
-    mcModeButton.setBounds(w - 716, 18, 114, 30);
-    autoFxToggle.setBounds(w - 814, 18, 92, 30);
-
-    // Tab bar
-    tabVocalButton.setBounds(18, 74, 152, 30);
-    tabBgmButton.setBounds(178, 74, 160, 30);
-    tabMasterButton.setBounds(346, 74, 148, 30);
-
-    voxMuteButton.setBounds(w - 518, 76, 28, 26);
-    voxQuickSlider.setBounds(w - 450, 74, 168, 30);
-    bgmMuteButton.setBounds(w - 278, 76, 28, 26);
-    bgmQuickSlider.setBounds(w - 210, 74, 192, 30);
-
-    // Tab 1: Vocal chain
-    auto chainArea = juce::Rectangle<int>(18, 126, w - 36, 300);
-    const int slotGap = 10;
-    const int slotW = (chainArea.getWidth() - 32 - slotGap * 7) / 8;
-    const int slotY = chainArea.getY() + 28;
-    const int slotH = 228;
-
-    for (int i = 0; i < ChainConfig::kVocalSlots; ++i)
+    // 5 Tab buttons
+    int tx = 16;
+    const int tabWidths[5] = { 122, 134, 96, 104, 122 };
+    for (int i = 0; i < 5; ++i)
     {
-        const int x = chainArea.getX() + 16 + i * (slotW + slotGap);
-        vocalBypassButtons[static_cast<std::size_t>(i)].setBounds(x + 10, slotY + slotH - 64, slotW - 20, 22);
-        vocalMenuButtons[static_cast<std::size_t>(i)].setBounds(x + 10, slotY + slotH - 36, slotW - 20, 24);
+        tabBtns[static_cast<std::size_t>(i)].setBounds(tx, 64, tabWidths[i], 32);
+        tx += tabWidths[i] + 8;
+    }
 
-        if (i == 0)
+    auto body = getLocalBounds().withTrimmedTop(104).reduced(16, 12);
+
+    if (currentTab == Tab::LiveDeck)
+    {
+        const int gap = 14;
+        const int leftW = 330;
+        const int rightW = 340;
+        const int centerW = body.getWidth() - leftW - rightW - gap * 2;
+        const int sliderY = body.getY() + 62;
+        const int sliderH = body.getHeight() - 148;
+
+        deckVoxSlider.setBounds(body.getX() + 14,  sliderY, 40, sliderH);
+        deckBgmSlider.setBounds(body.getX() + 90,  sliderY, 40, sliderH);
+        deckPadSlider.setBounds(body.getX() + 166, sliderY, 40, sliderH);
+        deckMasterSlider.setBounds(body.getX() + 242, sliderY, 40, sliderH);
+
+        deckVoxMute.setBounds(body.getX() + 18, body.getBottom() - 62, 34, 24);
+        deckBgmMute.setBounds(body.getX() + 94, body.getBottom() - 62, 34, 24);
+
+        const int cx = body.getX() + leftW + gap + 16;
+        const int cw = centerW - 32;
+        autoTrimToggle.setBounds(cx, body.getY() + 44, 108, 24);
+        autoArmToggle.setBounds(cx + 114, body.getY() + 44, 104, 24);
+        allSyncBtn.setBounds(cx + cw - 122, body.getY() + 42, 122, 28); // Generous padding!
+
+        const int lGap = 10;
+        const int colW = (cw - lGap * 2) / 3;
+        for (int i = 0; i < 3; ++i)
         {
-            gateThrSlider.setBounds(x + 8, slotY + 52,  slotW - 16, 18);
-            gateAtkSlider.setBounds(x + 8, slotY + 71,  slotW - 16, 18);
-            gateHldSlider.setBounds(x + 8, slotY + 90,  slotW - 16, 18);
-            gateRelSlider.setBounds(x + 8, slotY + 109, slotW - 16, 18);
-            gateRngSlider.setBounds(x + 8, slotY + 128, slotW - 16, 18);
+            auto& ls = looperStrips[static_cast<std::size_t>(i)];
+            const int lx = cx + i * (colW + lGap);
+            ls.ovdBtn.setBounds(lx, body.getY() + 86, (colW - 6) / 2, 28);
+            ls.clrBtn.setBounds(lx + (colW + 6) / 2, body.getY() + 86, (colW - 6) / 2, 28);
+            ls.triggerBtn.setBounds(lx, body.getY() + 124, colW, 56);
+        }
+
+        const int pGap = 10;
+        const int pqW = (cw - pGap) / 2;
+        for (int i = 0; i < 4; ++i)
+        {
+            const int col = i % 2;
+            const int row = i / 2;
+            quickPadBtns[static_cast<std::size_t>(i)].setBounds(
+                cx + col * (pqW + pGap), body.getBottom() - 128 + row * 56, pqW, 46);
+        }
+
+        const int rX = body.getX() + leftW + gap + centerW + gap + 18;
+        const int rW = rightW - 36;
+        cueTimerLbl.setBounds(rX, body.getY() + 56, rW, 52);
+        cueNextLbl.setBounds(rX, body.getY() + 116, rW, 28);
+        cuePlayBtn.setBounds(rX, body.getY() + 160, rW, 42);
+        cueDryBtn.setBounds(rX, body.getY() + 212, (rW - 8) / 2, 36);
+        cueResetBtn.setBounds(rX + (rW + 8) / 2, body.getY() + 212, (rW - 8) / 2, 36);
+        midiStatusLbl.setBounds(rX, body.getBottom() - 36, rW, 24);
+    }
+    else if (currentTab == Tab::VocalChain)
+    {
+        const int cols = 4;
+        const int gap = 12;
+        const int cw = (body.getWidth() - gap * (cols - 1)) / cols;
+        const int rowH = (body.getHeight() - 48) / 2;
+
+        for (int i = 0; i < ChainConfig::kVocalSlots; ++i)
+        {
+            auto& card = vocalCards[static_cast<std::size_t>(i)];
+            const int col = i % cols;
+            const int row = i / cols;
+            const int x = body.getX() + col * (cw + gap) + 10;
+            const int y = body.getY() + 34 + row * (rowH + 10) + 8;
+            const int iw = cw - 20;
+
+            card.titleLbl.setBounds(x, y, iw - 68, 22);
+            card.badgeLbl.setBounds(x + iw - 68, y, 68, 22);
+
+            if (i == 0 && engine.getChain().vocalSlots[0].isBuiltIn)
+            {
+                const int gy = y + 26;
+                const int step = 24;
+                gateUi.thrLbl.setBounds(x, gy, 32, 20);          gateUi.thr.setBounds(x + 32, gy, iw - 32, 20);
+                gateUi.atkLbl.setBounds(x, gy + step, 32, 20);   gateUi.atk.setBounds(x + 32, gy + step, iw - 32, 20);
+                gateUi.hldLbl.setBounds(x, gy + step * 2, 32, 20); gateUi.hld.setBounds(x + 32, gy + step * 2, iw - 32, 20);
+                gateUi.relLbl.setBounds(x, gy + step * 3, 32, 20); gateUi.rel.setBounds(x + 32, gy + step * 3, iw - 32, 20);
+                gateUi.rngLbl.setBounds(x, gy + step * 4, 32, 20); gateUi.rng.setBounds(x + 32, gy + step * 4, iw - 32, 20);
+                gateUi.stateLbl.setBounds(x, gy + step * 5 + 2, iw, 16);
+            }
+
+            const int by = y + rowH - 86;
+            card.bypassBtn.setBounds(x, by, iw, 28);
+            card.openBtn.setBounds(x, by + 34, iw - 38, 30);
+            card.browseBtn.setBounds(x + iw - 34, by + 34, 34, 30);
+            if (i >= 5)
+                card.mixSlider.setBounds(x, by + 68, iw, 18);
         }
     }
-
-    // Choir looper
-    auto looperBox = juce::Rectangle<int>(18, 442, (w - 52) / 2, getHeight() - 460);
-    looperSyncButton.setBounds(looperBox.getRight() - 128, looperBox.getY() + 10, 114, 26);
-    autoArmToggle.setBounds(looperBox.getRight() - 234, looperBox.getY() + 10, 98, 26);
-    autoTrimToggle.setBounds(looperBox.getRight() - 340, looperBox.getY() + 10, 100, 26);
-
-    const int colW = (looperBox.getWidth() - 48) / 3;
-    for (int i = 0; i < ChoirLooper::kNumLayers; ++i)
+    else if (currentTab == Tab::Bgm || currentTab == Tab::Master)
     {
-        const int lx = looperBox.getX() + 16 + i * (colW + 8);
-        const int ly = looperBox.getY() + 56;
-        looperTrigButtons[static_cast<std::size_t>(i)].setBounds(lx, ly + 86, colW, 44);
-        looperOvdButtons[static_cast<std::size_t>(i)].setBounds(lx, ly + 48, colW / 2 - 4, 28);
-        looperClrButtons[static_cast<std::size_t>(i)].setBounds(lx + colW / 2 + 4, ly + 48, colW / 2 - 4, 28);
+        auto& arr = (currentTab == Tab::Bgm) ? bgmCards : masterCards;
+        const int cols = 3;
+        const int gap = 14;
+        const int cw = (body.getWidth() - gap * (cols - 1)) / cols;
+        const int rowH = 148;
+
+        for (int i = 0; i < 6; ++i)
+        {
+            auto& card = arr[static_cast<std::size_t>(i)];
+            const int col = i % cols;
+            const int row = i / cols;
+            const int x = body.getX() + col * (cw + gap) + 10;
+            const int y = body.getY() + 40 + row * (rowH + 14) + 8;
+            const int iw = cw - 20;
+
+            card.titleLbl.setBounds(x, y, iw - 68, 22);
+            card.badgeLbl.setBounds(x + iw - 68, y, 68, 22);
+            card.bypassBtn.setBounds(x, y + 40, iw, 30);
+            card.openBtn.setBounds(x, y + 78, iw - 38, 32);
+            card.browseBtn.setBounds(x + iw - 34, y + 78, 34, 32);
+        }
     }
+    else if (currentTab == Tab::Soundpad)
+    {
+        const int cols = 4;
+        const int gap = 14;
+        const int cw = (body.getWidth() - gap * (cols - 1)) / cols;
+        const int rowH = 180;
 
-    // Auto-cue
-    auto cueBox = juce::Rectangle<int>(looperBox.getRight() + 16, 442, (w - 52) / 2, getHeight() - 460);
-    const int btnW = (cueBox.getWidth() - 48) / 3;
-    cuePlayButton.setBounds(cueBox.getX() + 16, cueBox.getBottom() - 46, btnW, 32);
-    cueDryButton.setBounds(cueBox.getX() + 24 + btnW, cueBox.getBottom() - 46, btnW, 32);
-    cueResetButton.setBounds(cueBox.getX() + 32 + btnW * 2, cueBox.getBottom() - 46, btnW, 32);
+        for (int i = 0; i < SoundpadEngine::kNumPads; ++i)
+        {
+            auto& pc = padCards[static_cast<std::size_t>(i)];
+            const int col = i % cols;
+            const int row = i / cols;
+            const int x = body.getX() + col * (cw + gap) + 8;
+            const int y = body.getY() + 40 + row * (rowH + 18) + 8;
+            const int iw = cw - 16;
 
-    // Tab 2: BGM inserts
-    for (int i = 0; i < ChainConfig::kBgmSlots; ++i)
-        bgmSlotButtons[static_cast<std::size_t>(i)].setBounds(34, 174 + i * 54, 428, 44);
+            pc.triggerBtn.setBounds(x, y, iw, 82);
+            pc.fileLbl.setBounds(x, y + 88, iw, 20);
+            pc.loadBtn.setBounds(x, y + 114, (iw - 8) / 2, 30);
+            pc.loopBtn.setBounds(x + (iw + 8) / 2, y + 114, (iw - 8) / 2, 30);
+        }
 
-    // Tab 3: Master inserts
-    for (int i = 0; i < ChainConfig::kMasterSlots; ++i)
-        masterSlotButtons[static_cast<std::size_t>(i)].setBounds(34, 174 + i * 54, 428, 44);
-
-    autoGateStreamToggle.setBounds(494 + 16, 336, 320, 28);
+        const int fy = body.getBottom() - 40;
+        padMasterVolLbl.setBounds(body.getX(), fy, 64, 28);
+        padMasterVolSlider.setBounds(body.getX() + 68, fy, 260, 28);
+        autoDuckToggle.setBounds(body.getX() + 356, fy, 150, 28);
+        stopAllPadsBtn.setBounds(body.getRight() - 160, fy, 160, 32);
+    }
 }
 
 } // namespace gladvox

@@ -1,28 +1,14 @@
-# GLADVOX v0.2.0 — Vocal Stage VST3 Host (Windows x64)
+# GLADVOX v0.2.1 — Vocal Stage (Windows x64)
 
-Host vokal & live stage pribadi untuk Windows berbasis **JUCE 8.0.4 + C++17**.
+Pembaruan besar dari **v0.2.0** dengan tampilan **Flat Bento Minimal**, **Searchable VST3 Browser**, **MIDI Learn**, **Safe VST3 Scan**, **Soundpad 8 Slot**, **`LIVE DECK`**, **`REC MIX`**, dan **Opening Screen logo `G` GLADMIX + audio futuristik Zephyr**.
 
-## Ringkasan Fitur
-- **Built-in Noise Gate (`01 GATE`)**: Satu-satunya DSP bawaan di dalam aplikasi (`THR`, `ATK`, `HLD`, `REL`, `RNG`, indikator `GR` / `OPEN`, dan bypass) — *zero latency*, langsung jalan tanpa instal plugin tambahan. Tetap bisa diganti ke plugin VST3 eksternal bila diperlukan.
-- **100% Eksternal VST3 untuk Slot Lainnya**:
-  - `VOCAL CHAIN [8]`: `01 GATE [SER]` (Built-in / opsional VST3) → `02 TUNE [SER]` → `03 EQ [SER]` → `04 COMP [SER]` → `05 PHONE [SER • CUE 2]` → rail `PARALLEL SEND (DRY INTACT)`: `06 HARMONY [PAR • CUE 3]` → `07 DELAY [PAR]` → `08 REVERB [PAR]`.
-  - `BACKING / BGM [2]`: 6 slot `BGM INSERTS` (VST3) + meter stereo `TRIG -42 dB` + `AUTO-FX & DUCKING`.
-  - `MASTER BUS [2]`: 6 slot `MASTER INSERTS` (VST3) + `LOUDNESS & TRUE PEAK` (`LUFS`, `dBTP`) + `STREAM & MONITOR ROUTING` + `AUTO-GATE STREAM` + `GUEST [F10]`.
-- **Header & Tab Persisten**:
-  - `MC MODE [F12]`, `GUEST [F10]`, `REC MIX` (rekam `.wav` 48kHz / 24-bit), `STAGE [F11]`, tombol `⚙ / WASAPI / ASIO`.
-  - Dua slider cepat `[M] VOX` dan `[M] BGM` selalu terlihat di semua tab.
-- **Choir Looper 3-Layer**: `F1 • LOW [L]`, `F2 • HARM [C]`, `F3 • HIGH [R]`, `ALL SYNC [F4]`, `AUTO-ARM`, `AUTO-TRIM SILENCE`, dan `SAVE/LOAD .WAV`.
-- **Auto-Cue OLED**: Timer digital, waveform timeline, prompt lirik pendek, dan simpan/muat preset `.gladcue`.
-- **Driver Audio & MIDI**: Mendukung **WASAPI / DirectSound** dan **Steinberg ASIO (`JUCE_ASIO=1`)**, serta input **MIDI** (USB MIDI footswitch / controller).
-
-## Cara Build Otomatis di GitHub Actions
-1. Buat repository GitHub baru (mis. `GLADVOX`).
-2. Upload seluruh isi folder ini ke branch `main`.
-3. Buka tab **Actions** → workflow **Build GLADVOX Windows (x64)** akan berjalan otomatis (mengunduh **JUCE 8.0.4** via `FetchContent` dan **Steinberg ASIO SDK** resmi open-source GPLv3).
-4. Setelah selesai, download artifact **`GLADVOX-v0.2.0-Windows-x64`** yang berisi `GLADVOX.exe`.
-
-## Catatan Multi-Device Windows (BGM / Guest / Stream)
-Pada Windows, 1 instance driver WASAPI umumnya hanya membuka 1 pasangan perangkat Input + Output. Untuk memisahkan `MIC IN`, `BGM CABLE`, `GUEST RETURN`, `MONITOR`, dan `STREAM OUT` secara penuh ke TikTok Live Studio, gunakan 2–3 jalur **Virtual Audio Cable** (mis. VB-Cable A+B atau Voicemeeter).
-
-## Catatan Lisensi ASIO SDK
-Workflow GitHub Actions ini menggunakan [Steinberg ASIO SDK](https://github.com/audiosdk/asio) di bawah lisensi open-source **GPLv3** (bebas biaya/royalti untuk penggunaan pribadi & open-source).
+## Apa yang Baru di v0.2.1
+- **Opening Start Screen**: logo **`G`** asli GLADMIX (`assets/gladmix_logo.png`), judul **`GLADVOX`**, jargon **`TUNE YOUR VOICE. OWN YOUR LIVE.`**, bersih tanpa teks `VST3 VOCAL HOST` maupun `Noise Gate`, plus audio **`assets/gladvox_opening_futuristic.wav`** (5,0 detik, suara **Zephyr** + synth futuristik simpel).
+- **UI Flat Bento Minimal (`GladvoxLookAndFeel.h`)**: tanpa sekrup/bingkai logam, 1 aksen utama cyan (`#38BDF8`), garis `1px` tajam, fader datar & bersih.
+- **Tab `LIVE DECK` (1 Layar Panggung)**: status `01 GATE • OPEN` s/d `08 REVERB`, `CHOIR LOOPER`, `AUTO-CUE`, `SOUNDPAD` 4×2, dan `MIXER` 5 fader (`VOX`, `BGM`, `PAD`, `GUEST`, `MASTER`).
+- **Tab `SOUNDPAD [8]`**: 8 pad (`[Q W E R / A S D F]`), **`LOAD .WAV`**, mode `ONE-SHOT / LOOP`, **`STOP ALL [ESC]`**, fader `PAD VOL`, dan `AUTO-DUCK BGM`.
+- **Searchable VST3 Browser Popup (`VstBrowserPopup.h`)**: kotak `Search` instan, chip filter merk otomatis (`ALL`, `FabFilter`, `Antares`, `Nuro Audio`, `SSL`, `iZotope`, `oeksound`), dan **`RESCAN VST3 (SAFE)`** di *background thread* (UI tidak freeze).
+- **Perbaikan Editor VST3**: window editor di-cache per slot + `toFront(true)` + ukuran minimum + fallback `GenericAudioProcessorEditor`.
+- **Real `REC MIX`**: merekam output stereo 48 kHz / 24-bit WAV ke folder `Music/GLADVOX_Recordings/`.
+- **`MIDI Learn`**: klik `MIDI LEARN` → klik kontrol → geser fader/tekan tombol di **M-Vave SMC-Mixer** (User/CC# Mode) → otomatis tersimpan di `%APPDATA%/GLADVOX/midi_map.xml`.
+- **Perbaikan Encoding UTF-8 (`/utf-8`)** dan lebar kotak angka **`01 GATE` (`120.0ms`)**.
