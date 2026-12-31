@@ -18,8 +18,8 @@ namespace
             case LooperState::Armed:    return "ARMED";
             case LooperState::Recording:return "REC";
             case LooperState::Playing:  return "PLAY";
-            case LooperState::Overdub:  return "OVD";
-            case LooperState::Muted:    return "MUTED";
+            case LooperState::Overdubbing:  return "OVD";
+            case LooperState::Stopped:    return "MUTED";
         }
         return "";
     }
