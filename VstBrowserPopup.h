@@ -48,7 +48,8 @@ public:
         rescanButton.setColour(juce::TextButton::buttonColourId, theme::card);
         rescanButton.onClick = [this] {
             rescanButton.setEnabled(false);
-            host.startSafeScanAsync([safeThis = juce::Component::SafePointer<VstBrowserPopup>(this)](const juce::String& msg, bool done) {
+            juce::Component::SafePointer<VstBrowserPopup> safeThis(this);
+            host.startSafeScanAsync([safeThis](const juce::String& msg, bool done) {
                 if (safeThis == nullptr) return;
                 safeThis->statusLabel.setText(msg, juce::dontSendNotification);
                 if (done)

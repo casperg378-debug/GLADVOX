@@ -18,8 +18,8 @@ namespace
             case LooperState::Armed:    return "ARMED";
             case LooperState::Recording:return "REC";
             case LooperState::Playing:  return "PLAY";
-            case LooperState::Overdubbing:  return "OVD";
-            case LooperState::Stopped:    return "MUTED";
+            case LooperState::Overdubbing: return "OVD";
+            case LooperState::Stopped:     return "STOP";
         }
         return "";
     }
@@ -523,8 +523,9 @@ void MainComponent::showAudioSettingsPopover()
     scanBtn->setColour(juce::TextButton::buttonColourId, theme::cyan.withAlpha(0.26f));
     scanBtn->setBounds(330, 352, 174, 32);
     auto* btnPtr = scanBtn.get();
-    scanBtn->onClick = [this, safeLbl = juce::Component::SafePointer<juce::Label>(lblPtr),
-                        safeBtn = juce::Component::SafePointer<juce::TextButton>(btnPtr)] {
+    juce::Component::SafePointer<juce::Label> safeLbl(lblPtr);
+    juce::Component::SafePointer<juce::TextButton> safeBtn(btnPtr);
+    scanBtn->onClick = [this, safeLbl, safeBtn] {
         if (safeBtn != nullptr) safeBtn->setEnabled(false);
         engine.getPluginHost().startSafeScanAsync([safeLbl, safeBtn](const juce::String& msg, bool done) {
             if (safeLbl != nullptr) safeLbl->setText(msg, juce::dontSendNotification);
